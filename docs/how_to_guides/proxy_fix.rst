@@ -27,6 +27,12 @@ wrap your app and serve the wrapped app,
 
 .. warning::
 
+    The proxy fix middleware must run before the wrapped framework.
+    Do not register it through a framework's middleware API, because
+    the framework may modify the ASGI scope before the proxy fix runs.
+
+.. warning::
+
     The mode and number of trusted hops must match your setup or the
     user-agent (client) may be trusted and hence able to set
     alternative for, proto, and host values. This can, depending on
