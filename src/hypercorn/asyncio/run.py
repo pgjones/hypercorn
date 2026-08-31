@@ -79,7 +79,7 @@ async def worker_serve(
         try:
             async with asyncio.timeout(None) as server_timeout:
                 async with asyncio.TaskGroup() as server_task_group:
-                    servers = await _create_servers(
+                    servers, transports = await _create_servers(
                         app=app,
                         config=config,
                         context=context,
@@ -109,6 +109,9 @@ async def worker_serve(
                             except AttributeError:
                                 pass  # uvloop doesn't support close_clients yet
 
+                        for transport in transports:
+                            transport.close()
+
                         server_timeout.reschedule(loop.time() + config.graceful_timeout)
 
         except TimeoutError:
@@ -128,7 +131,7 @@ async def _create_servers(
     loop: asyncio.AbstractEventLoop,
     sockets: Sockets | None,
     task_group: asyncio.TaskGroup,
-) -> list[asyncio.Server]:
+) -> tuple[list[asyncio.Server], list[asyncio.DatagramTransport]]:
     if sockets is None:
         sockets = config.create_sockets()
 
@@ -169,18 +172,20 @@ async def _create_servers(
         bind = repr_socket_addr(sock.family, sock.getsockname())
         await config.log.info(f"Running on http://{bind} (CTRL + C to quit)")
 
+    transports: list[asyncio.DatagramTransport] = []
     for sock in sockets.quic_sockets:
         if config.workers > 1 and platform.system() == "Windows":
             sock = _share_socket(sock)
 
-        _, protocol = await loop.create_datagram_endpoint(
+        transport, protocol = await loop.create_datagram_endpoint(
             lambda: UDPServer(app, loop, config, context, lifespan_state), sock=sock
         )
+        transports.append(transport)
         task_group.create_task(protocol.run())
         bind = repr_socket_addr(sock.family, sock.getsockname())
         await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
 
-    return servers
+    return servers, transports
 
 
 def asyncio_worker(
