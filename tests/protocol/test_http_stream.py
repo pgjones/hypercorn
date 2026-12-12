@@ -259,12 +259,13 @@ async def test_send_early_hint(stream: HTTPStream, http_scope: HTTPScope) -> Non
 
 
 @pytest.mark.asyncio
-async def test_send_trailers(stream: HTTPStream) -> None:
+@pytest.mark.parametrize("te", [b"trailers", b"Trailers"])
+async def test_send_trailers(stream: HTTPStream, te: bytes) -> None:
     await stream.handle(
         Request(
             stream_id=1,
             http_version="2",
-            headers=[(b"te", b"trailers")],
+            headers=[(b"te", te)],
             raw_path=b"/?a=b",
             method="GET",
             state=ConnectionState({}),
@@ -284,6 +285,27 @@ async def test_send_trailers(stream: HTTPStream) -> None:
         call(Response(stream_id=1, headers=[], status_code=200)),
         call(Body(stream_id=1, data=b"Body")),
         call(Trailers(stream_id=1, headers=[(b"X", b"V")])),
+        call(EndBody(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_send_trailers_only(stream: HTTPStream) -> None:
+    await stream.handle(
+        Request(
+            stream_id=1,
+            http_version="2",
+            headers=[(b"te", b"Trailers")],
+            raw_path=b"/",
+            method="POST",
+            state=ConnectionState({}),
+        )
+    )
+    headers = [(b"grpc-status", b"0")]
+    await stream.app_send({"type": "http.response.trailers", "headers": headers})
+    assert stream.send.call_args_list == [  # type: ignore
+        call(Response(stream_id=1, headers=headers, status_code=200)),
         call(EndBody(stream_id=1)),
         call(StreamClosed(stream_id=1)),
     ]
