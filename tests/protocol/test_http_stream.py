@@ -265,7 +265,7 @@ async def test_send_trailers(stream: HTTPStream, te: bytes) -> None:
         Request(
             stream_id=1,
             http_version="2",
-            headers=[(b"te", te)],
+            headers=[(b"accept", b"*/*"), (b"te", te)],
             raw_path=b"/?a=b",
             method="GET",
             state=ConnectionState({}),
@@ -296,7 +296,7 @@ async def test_send_trailers_only(stream: HTTPStream) -> None:
         Request(
             stream_id=1,
             http_version="2",
-            headers=[(b"te", b"Trailers")],
+            headers=[(b"content-type", b"application/grpc"), (b"te", b"Trailers")],
             raw_path=b"/",
             method="POST",
             state=ConnectionState({}),
