@@ -204,7 +204,7 @@ class HTTPStream:
                 and self.state == ASGIHTTPState.REQUEST
             ):
                 for name, value in self.scope["headers"]:
-                    if name == b"te" and value == b"trailers":
+                    if name == b"te" and value.lower() == b"trailers":
                         headers = build_and_validate_headers(message["headers"])
                         self.response = {
                             "type": "http.response.start",
@@ -230,7 +230,7 @@ class HTTPStream:
                 and self.state == ASGIHTTPState.TRAILERS
             ):
                 for name, value in self.scope["headers"]:
-                    if name == b"te" and value == b"trailers":
+                    if name == b"te" and value.lower() == b"trailers":
                         headers = build_and_validate_headers(message["headers"])
                         await self.send(Trailers(stream_id=self.stream_id, headers=headers))
                         break
