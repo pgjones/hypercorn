@@ -10,6 +10,7 @@ import sys
 import types
 import warnings
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from ssl import (
     create_default_context,
@@ -198,16 +199,21 @@ class Config:
         return self.certfile is not None and self.keyfile is not None
 
     def create_sockets(self) -> Sockets:
-        if self.ssl_enabled:
-            secure_sockets = self._create_sockets(self.bind)
-            insecure_sockets = self._create_sockets(self.insecure_bind)
-            quic_sockets = self._create_sockets(self.quic_bind, socket.SOCK_DGRAM)
-            self._set_quic_addresses(quic_sockets)
-        else:
-            secure_sockets = []
-            insecure_sockets = self._create_sockets(self.bind)
-            quic_sockets = []
-        return Sockets(secure_sockets, insecure_sockets, quic_sockets)
+        with ExitStack() as cleanup:
+            if self.ssl_enabled:
+                secure_sockets = self._create_sockets(self.bind, cleanup=cleanup)
+                insecure_sockets = self._create_sockets(self.insecure_bind, cleanup=cleanup)
+                quic_sockets = self._create_sockets(
+                    self.quic_bind, socket.SOCK_DGRAM, cleanup=cleanup
+                )
+                self._set_quic_addresses(quic_sockets)
+            else:
+                secure_sockets = []
+                insecure_sockets = self._create_sockets(self.bind, cleanup=cleanup)
+                quic_sockets = []
+            sockets = Sockets(secure_sockets, insecure_sockets, quic_sockets)
+            cleanup.pop_all()
+            return sockets
 
     def _set_quic_addresses(self, sockets: list[socket.socket]) -> None:
         self._quic_addresses = []
@@ -222,14 +228,19 @@ class Config:
                 )
 
     def _create_sockets(
-        self, binds: list[str], type_: int = socket.SOCK_STREAM
+        self,
+        binds: list[str],
+        type_: int = socket.SOCK_STREAM,
+        *,
+        cleanup: ExitStack | None = None,
     ) -> list[socket.socket]:
         sockets: list[socket.socket] = []
-        try:
+        with ExitStack() as group:
             for bind in binds:
                 binding: Any = None
                 if bind.startswith("unix:"):
                     sock = socket.socket(socket.AF_UNIX, type_)
+                    group.callback(sock.close)
                     binding = bind[5:]
                     try:
                         if stat.S_ISSOCK(os.stat(binding).st_mode):
@@ -238,9 +249,10 @@ class Config:
                         pass
                 elif bind.startswith("fd://"):
                     sock = socket.socket(fileno=int(bind[5:]))
+                    # The caller still owns the descriptor if a later bind fails.
+                    group.callback(sock.detach)
                     actual_type = sock.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE)
                     if actual_type != type_:
-                        sock.detach()
                         raise SocketTypeError(type_, actual_type)
                 else:
                     bind = bind.replace("[", "").replace("]", "")
@@ -249,10 +261,9 @@ class Config:
                         host, port = value[0], int(value[1])
                     except (ValueError, IndexError):
                         host, port = bind, 8000
-                    sock = socket.socket(
-                        socket.AF_INET6 if ":" in host else socket.AF_INET, type_
-                    )
+                    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, type_)
 
+                    group.callback(sock.close)
                     if type_ == socket.SOCK_STREAM:
                         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
@@ -263,38 +274,31 @@ class Config:
                             pass
                     binding = (host, port)
 
-                try:
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-                    if bind.startswith("unix:"):
-                        if self.umask is not None:
-                            current_umask = os.umask(self.umask)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if bind.startswith("unix:"):
+                    previous_umask = os.umask(self.umask) if self.umask is not None else None
+                    try:
                         sock.bind(binding)
                         if self.user is not None and self.group is not None:
                             os.chown(binding, self.user, self.group)
-                        if self.umask is not None:
-                            os.umask(current_umask)
-                    elif bind.startswith("fd://"):
-                        pass
-                    else:
-                        sock.bind(binding)
+                    finally:
+                        if previous_umask is not None:
+                            os.umask(previous_umask)
+                elif not bind.startswith("fd://"):
+                    sock.bind(binding)
 
-                    sock.setblocking(False)
-                    try:
-                        sock.set_inheritable(True)
-                    except AttributeError:
-                        pass
-                except BaseException:
-                    if bind.startswith("fd://"):
-                        sock.detach()
-                    else:
-                        sock.close()
-                    raise
+                sock.setblocking(False)
+                try:
+                    sock.set_inheritable(True)
+                except AttributeError:
+                    pass
                 sockets.append(sock)
-        except BaseException:
-            for sock in sockets:
-                sock.close()
-            raise
+
+            # Keep earlier groups covered until the last listener is ready.
+            if cleanup is not None:
+                cleanup.enter_context(group.pop_all())
+            else:
+                group.pop_all()
         return sockets
 
     def response_headers(self, protocol: str) -> list[tuple[bytes, bytes]]:

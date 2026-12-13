@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import gc
 import os
 import socket
 import ssl
 import sys
-import warnings
 from unittest.mock import Mock, NonCallableMock
 
 import pytest
@@ -145,37 +143,47 @@ def test_create_sockets_multiple(monkeypatch: MonkeyPatch) -> None:
     assert len(sockets.insecure_sockets) == 2
 
 
-def test_create_sockets_closes_on_bind_failure() -> None:
-    occupied = socket.create_server(("127.0.0.1", 0))
+@pytest.mark.parametrize("separate_groups", [False, True])
+def test_create_sockets_closes_all_binds_on_failure(
+    monkeypatch: MonkeyPatch, separate_groups: bool
+) -> None:
+    first, second = Mock(), Mock()
+    second.bind.side_effect = OSError("address in use")
+    monkeypatch.setattr(socket, "socket", Mock(side_effect=[first, second]))
     config = Config()
-    config.bind = [f"127.0.0.1:{occupied.getsockname()[1]}"]
-    try:
-        with pytest.raises(OSError):
-            config.create_sockets()
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", ResourceWarning)
-            gc.collect()
-        assert not any(issubclass(w.category, ResourceWarning) for w in caught)
-    finally:
-        occupied.close()
+    if separate_groups:
+        config.certfile = config.keyfile = "test"
+        config.insecure_bind = ["127.0.0.1:8001"]
+    else:
+        config.bind = ["127.0.0.1:8000", "127.0.0.1:8001"]
+    with pytest.raises(OSError, match="address in use"):
+        config.create_sockets()
+    first.close.assert_called_once_with()
+    second.close.assert_called_once_with()
 
 
-def test_create_sockets_closes_earlier_binds_on_later_failure() -> None:
-    occupied = socket.create_server(("127.0.0.1", 0))
-    free = socket.create_server(("127.0.0.1", 0))
-    free_port = free.getsockname()[1]
-    free.close()
-    config = Config()
-    config.bind = [f"127.0.0.1:{free_port}", f"127.0.0.1:{occupied.getsockname()[1]}"]
-    try:
+def test_create_sockets_preserves_inherited_fd_on_later_failure() -> None:
+    with socket.socket() as inherited, socket.create_server(("127.0.0.1", 0)) as occupied:
+        config = Config()
+        config.bind = [f"fd://{inherited.fileno()}", f"127.0.0.1:{occupied.getsockname()[1]}"]
         with pytest.raises(OSError):
             config.create_sockets()
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", ResourceWarning)
-            gc.collect()
-        assert not any(issubclass(w.category, ResourceWarning) for w in caught)
-    finally:
-        occupied.close()
+        assert inherited.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_STREAM
+
+
+def test_unix_bind_failure_restores_umask(monkeypatch: MonkeyPatch) -> None:
+    sock = Mock()
+    sock.bind.side_effect = OSError("bind failed")
+    monkeypatch.setattr(socket, "socket", Mock(return_value=sock))
+    umask = Mock(return_value=0o022)
+    monkeypatch.setattr(os, "umask", umask)
+    config = Config()
+    config.bind = ["unix:/missing/hypercorn.sock"]
+    config.umask = 0o077
+    with pytest.raises(OSError, match="bind failed"):
+        config.create_sockets()
+    assert [call.args[0] for call in umask.call_args_list] == [0o077, 0o022]
+    sock.close.assert_called_once_with()
 
 
 def test_response_headers(monkeypatch: MonkeyPatch) -> None:
