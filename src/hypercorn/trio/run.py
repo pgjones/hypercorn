@@ -16,6 +16,7 @@ from .worker_context import WorkerContext
 from ..config import Config, Sockets
 from ..typing import AppWrapper, ConnectionState, LifespanState
 from ..utils import (
+    binds_for_sockets,
     check_multiprocess_shutdown_event,
     load_application,
     raise_shutdown,
@@ -59,7 +60,11 @@ async def worker_serve(
             ssl_context = config.create_ssl_context()
             listeners: list[trio.SSLListener[trio.SocketStream] | trio.SocketListener] = []
             binds = []
-            for sock in sockets.secure_sockets:
+            for sock, bind in zip(
+                sockets.secure_sockets,
+                binds_for_sockets(config.bind, sockets.secure_sockets),
+                strict=True,
+            ):
                 listeners.append(
                     trio.SSLListener(
                         trio.SocketListener(trio.socket.from_stdlib_socket(sock)),
@@ -67,24 +72,33 @@ async def worker_serve(
                         https_compatible=True,
                     )
                 )
-                bind = repr_socket_addr(sock.family, sock.getsockname())
-                binds.append(f"https://{bind}")
-                await config.log.info(f"Running on https://{bind} (CTRL + C to quit)")
+                addr = repr_socket_addr(sock.family, sock.getsockname(), bind)
+                binds.append(f"https://{addr}")
+                await config.log.info(f"Running on https://{addr} (CTRL + C to quit)")
 
-            for sock in sockets.insecure_sockets:
+            insecure_binds = config.insecure_bind if config.ssl_enabled else config.bind
+            for sock, bind in zip(
+                sockets.insecure_sockets,
+                binds_for_sockets(insecure_binds, sockets.insecure_sockets),
+                strict=True,
+            ):
                 listeners.append(trio.SocketListener(trio.socket.from_stdlib_socket(sock)))
-                bind = repr_socket_addr(sock.family, sock.getsockname())
-                binds.append(f"http://{bind}")
-                await config.log.info(f"Running on http://{bind} (CTRL + C to quit)")
+                addr = repr_socket_addr(sock.family, sock.getsockname(), bind)
+                binds.append(f"http://{addr}")
+                await config.log.info(f"Running on http://{addr} (CTRL + C to quit)")
 
-            for sock in sockets.quic_sockets:
+            for sock, bind in zip(
+                sockets.quic_sockets,
+                binds_for_sockets(config.quic_bind, sockets.quic_sockets),
+                strict=True,
+            ):
                 await server_nursery.start(
                     UDPServer(
                         app, config, context, ConnectionState(lifespan_state.copy()), sock
                     ).run
                 )
-                bind = repr_socket_addr(sock.family, sock.getsockname())
-                await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
+                addr = repr_socket_addr(sock.family, sock.getsockname(), bind)
+                await config.log.info(f"Running on https://{addr} (QUIC) (CTRL + C to quit)")
 
             task_status.started(binds)
             try:
