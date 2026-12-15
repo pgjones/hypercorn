@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, MutableMapping
 from multiprocessing.synchronize import Event as EventType
 from types import TracebackType
 from typing import Any, Literal, NewType, Optional, Protocol, TypedDict
@@ -215,14 +215,37 @@ ASGISendEvent = (
 ASGIReceiveCallable = Callable[[], Awaitable[ASGIReceiveEvent]]
 ASGISendCallable = Callable[[ASGISendEvent], Awaitable[None]]
 
-ASGIFramework = Callable[
+# Frameworks and asgiref type ASGI applications generically, with the
+# scope and messages as MutableMapping[str, Any] rather than the precise
+# TypedDict unions above. Callable parameters are contravariant, so an
+# application typed that way is not assignable to a callable taking only
+# Scope/ASGIReceiveCallable/ASGISendCallable (in particular its send
+# callable accepts any mapping, not just ASGISendEvent), and serve()
+# rejected valid framework applications. Accept both forms; the precise
+# aliases remain for internal use and for applications typed with them.
+ASGIMessage = MutableMapping[str, Any]
+GenericASGIReceiveCallable = Callable[[], Awaitable[ASGIMessage]]
+GenericASGISendCallable = Callable[[ASGIMessage], Awaitable[None]]
+GenericASGIFramework = Callable[
     [
-        Scope,
-        ASGIReceiveCallable,
-        ASGISendCallable,
+        MutableMapping[str, Any],
+        GenericASGIReceiveCallable,
+        GenericASGISendCallable,
     ],
     Awaitable[None],
 ]
+
+ASGIFramework = (
+    Callable[
+        [
+            Scope,
+            ASGIReceiveCallable,
+            ASGISendCallable,
+        ],
+        Awaitable[None],
+    ]
+    | GenericASGIFramework
+)
 WSGIFramework = Callable[[dict, Callable], Iterable[bytes]]
 Framework = ASGIFramework | WSGIFramework
 
