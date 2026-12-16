@@ -82,7 +82,13 @@ async def worker_serve(
     lifespan = Lifespan(app, config, loop, lifespan_state)
 
     lifespan_task = loop.create_task(lifespan.handle_lifespan())
-    await lifespan.wait_for_startup()
+    try:
+        await lifespan.wait_for_startup()
+    except BaseException:
+        lifespan_task.cancel()
+        await asyncio.gather(lifespan_task, return_exceptions=True)
+        raise
+
     if lifespan_task.done():
         exception = lifespan_task.exception()
         if exception is not None:

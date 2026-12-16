@@ -7,6 +7,7 @@ from time import sleep
 import pytest
 
 from hypercorn.app_wrappers import ASGIWrapper
+from hypercorn.asyncio import serve
 from hypercorn.asyncio.lifespan import Lifespan
 from hypercorn.config import Config
 from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, Scope
@@ -50,6 +51,29 @@ async def test_startup_timeout_error() -> None:
         await lifespan.wait_for_startup()
     assert str(exc_info.value).startswith("Timeout whilst awaiting startup")
     await task
+
+
+@pytest.mark.asyncio
+async def test_serve_stops_lifespan_app_on_startup_timeout() -> None:
+    release_app = asyncio.Event()
+    app_exited = asyncio.Event()
+
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+        try:
+            await receive()
+            await release_app.wait()
+        finally:
+            app_exited.set()
+
+    config = Config()
+    config.startup_timeout = 0.01
+    try:
+        with pytest.raises(LifespanTimeoutError, match="Timeout whilst awaiting startup"):
+            await serve(app, config, shutdown_trigger=release_app.wait)
+        assert app_exited.is_set()
+    finally:
+        release_app.set()
+        await asyncio.wait_for(app_exited.wait(), timeout=1)
 
 
 async def _lifespan_failure(
