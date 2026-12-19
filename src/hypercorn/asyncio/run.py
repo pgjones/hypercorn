@@ -4,7 +4,6 @@ import asyncio
 import platform
 import signal
 import ssl
-import sys
 from collections.abc import Awaitable, Callable
 from functools import partial
 from multiprocessing.synchronize import Event as EventType
@@ -27,19 +26,6 @@ from ..utils import (
     repr_socket_addr,
     ShutdownError,
 )
-
-try:
-    from asyncio import Runner
-except ImportError:
-    from taskgroup import Runner  # type: ignore
-
-try:
-    from asyncio import TaskGroup
-except ImportError:
-    from taskgroup import TaskGroup  # type: ignore
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
 
 
 def _share_socket(sock: socket) -> socket:
@@ -149,7 +135,7 @@ async def worker_serve(
         await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
 
     try:
-        async with TaskGroup() as task_group:
+        async with asyncio.TaskGroup() as task_group:
             task_group.create_task(raise_shutdown(shutdown_trigger))
             task_group.create_task(raise_shutdown(context.terminate.wait))
     except BaseExceptionGroup as error:
@@ -168,7 +154,7 @@ async def worker_serve(
         try:
             gathered_server_tasks = asyncio.gather(*server_tasks)
             await asyncio.wait_for(gathered_server_tasks, config.graceful_timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         finally:
             # Retrieve the Gathered Tasks Cancelled Exception, to
@@ -228,7 +214,7 @@ def _run(
     shutdown_trigger: Callable[..., Awaitable[None]] | None = None,
     loop_factory: Callable[[], asyncio.AbstractEventLoop] | None = None,
 ) -> None:
-    with Runner(debug=debug, loop_factory=loop_factory) as runner:
+    with asyncio.Runner(debug=debug, loop_factory=loop_factory) as runner:
         runner.get_loop().set_exception_handler(_exception_handler)
         runner.run(main(shutdown_trigger=shutdown_trigger))
 

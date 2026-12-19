@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from collections.abc import Awaitable, Callable
 from functools import partial
 from multiprocessing.synchronize import Event as EventType
@@ -22,9 +21,6 @@ from ..utils import (
     repr_socket_addr,
     ShutdownError,
 )
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
 
 
 async def worker_serve(

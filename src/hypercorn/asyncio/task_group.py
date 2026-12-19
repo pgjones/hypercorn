@@ -9,11 +9,6 @@ from typing import Any
 from ..config import Config
 from ..typing import AppWrapper, ASGIReceiveCallable, ASGIReceiveEvent, ASGISendEvent, Scope
 
-try:
-    from asyncio import TaskGroup as AsyncioTaskGroup
-except ImportError:
-    from taskgroup import TaskGroup as AsyncioTaskGroup  # type: ignore
-
 
 async def _handle(
     app: AppWrapper,
@@ -37,7 +32,7 @@ async def _handle(
 class TaskGroup:
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
-        self._task_group = AsyncioTaskGroup()
+        self._task_group = asyncio.TaskGroup()
 
     async def spawn_app(
         self,

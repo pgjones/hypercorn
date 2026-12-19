@@ -96,13 +96,7 @@ class TCPServer:
         while not self.reader.at_eof():
             try:
                 data = await asyncio.wait_for(self.reader.read(MAX_RECV), self.config.read_timeout)
-            except (
-                ConnectionError,
-                OSError,
-                asyncio.TimeoutError,
-                TimeoutError,
-                SSLError,
-            ):
+            except (ConnectionError, OSError, TimeoutError, SSLError):
                 break
             else:
                 await self.protocol.handle(RawData(data))
@@ -136,6 +130,6 @@ class TCPServer:
     async def _idle_timeout(self) -> None:
         try:
             await asyncio.wait_for(self.context.terminated.wait(), self.config.keep_alive_timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         await asyncio.shield(self._initiate_server_close())

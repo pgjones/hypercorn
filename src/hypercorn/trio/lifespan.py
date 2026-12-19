@@ -1,15 +1,10 @@
 from __future__ import annotations
 
-import sys
-
 import trio
 
 from ..config import Config
 from ..typing import AppWrapper, ASGIReceiveEvent, ASGISendEvent, LifespanScope, LifespanState
 from ..utils import LifespanFailureError, LifespanTimeoutError
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
 
 
 class UnexpectedMessageError(Exception):

@@ -13,11 +13,6 @@ from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, Scope
 from hypercorn.utils import LifespanFailureError, LifespanTimeoutError
 from ..helpers import SlowLifespanFramework
 
-try:
-    from asyncio import TaskGroup
-except ImportError:
-    from taskgroup import TaskGroup  # type: ignore
-
 
 async def no_lifespan_app(scope: Scope, receive: Callable, send: Callable) -> None:
     sleep(0.1)  # Block purposefully
@@ -55,7 +50,7 @@ async def test_startup_timeout_error() -> None:
 async def _lifespan_failure(
     scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable
 ) -> None:
-    async with TaskGroup():
+    async with asyncio.TaskGroup():
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":

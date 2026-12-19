@@ -5,16 +5,11 @@ import logging
 import os
 import sys
 import time
+import tomllib
 from collections.abc import Mapping
 from http import HTTPStatus
 from logging.config import dictConfig, fileConfig
 from typing import Any, IO, TYPE_CHECKING
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
-
 
 if TYPE_CHECKING:
     from .config import Config
@@ -160,8 +155,8 @@ class AccessLogAtoms(dict):
         status_code = "-"
         status_phrase = "-"
         if response is not None:
-            for name, value in response.get("headers", []):  # type: ignore
-                self[f"{{{name.decode('latin1').lower()}}}o"] = value.decode("latin1")  # type: ignore # noqa: E501
+            for name, value in response.get("headers", []):
+                self[f"{{{name.decode('latin1').lower()}}}o"] = value.decode("latin1")
             status_code = str(response["status"])
             try:
                 status_phrase = HTTPStatus(response["status"]).phrase

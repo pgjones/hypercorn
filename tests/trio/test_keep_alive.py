@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Generator
-from typing import cast
+from typing import cast, TypeAlias
 
 import h11
 import pytest
@@ -13,12 +13,6 @@ from hypercorn.trio.tcp_server import TCPServer
 from hypercorn.trio.worker_context import WorkerContext
 from hypercorn.typing import ASGIReceiveEvent, ASGISendEvent, Scope
 from ..helpers import MockSocket
-
-try:
-    from typing import TypeAlias
-except ImportError:
-    from typing import TypeAlias
-
 
 KEEP_ALIVE_TIMEOUT = 0.01
 REQUEST = h11.Request(method="GET", target="/", headers=[(b"host", b"hypercorn")])
@@ -100,7 +94,7 @@ async def test_http1_keep_alive(
         event = client.next_event()
         if event == h11.NEED_DATA:
             data = await client_stream.receive_some(2**16)
-            client.receive_data(data)
+            client.receive_data(bytes(data))
         elif isinstance(event, h11.EndOfMessage):
             break
     client.start_next_cycle()
