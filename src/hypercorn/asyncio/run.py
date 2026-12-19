@@ -163,6 +163,7 @@ async def worker_serve(
 
         for server in servers:
             server.close()
+            server.close_clients()
             await server.wait_closed()
 
         try:
