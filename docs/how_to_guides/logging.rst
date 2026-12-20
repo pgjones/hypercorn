@@ -67,7 +67,10 @@ p            process ID
 {Header}i    request header
 {Header}o    response header
 {Variable}e  environment variable
+{Key}s       ASGI scope key value
 ===========  ===========
+
+The Header, Variable, and Key identifiers should be lower case. 
 
 Customising the logger
 ----------------------
