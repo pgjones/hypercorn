@@ -51,9 +51,9 @@ class H11WSConnection:
     # This class matches the h11 interface, and either passes data
     # through without altering it (for Data, EndData) or sends h11
     # events (Response, Body, EndBody).
-    our_state = None  # Prevents recycling the connection
+    our_state = h11.MUST_CLOSE  # Prevents recycling the connection
     they_are_waiting_for_100_continue = False
-    their_state = None
+    their_state = h11.MUST_CLOSE
     trailing_data = (b"", False)
 
     def __init__(self, h11_connection: h11.Connection) -> None:
@@ -148,6 +148,7 @@ class H11Protocol:
         elif isinstance(event, EndData):
             pass
         elif isinstance(event, StreamClosed):
+            await self._close_stream()
             await self._maybe_recycle()
 
     async def _handle_events(self) -> None:
@@ -176,12 +177,14 @@ class H11Protocol:
                     await self.can_read.wait()
                 elif isinstance(event, h11.ConnectionClosed) or event is h11.NEED_DATA:
                     break
+                elif isinstance(event, h11.EndOfMessage):
+                    if self.stream is not None:
+                        await self.stream.handle(EndBody(stream_id=STREAM_ID))
+                    await self._maybe_recycle()
                 elif self.stream is None:
-                    break
+                    continue
                 elif isinstance(event, h11.Data):
                     await self.stream.handle(Body(stream_id=STREAM_ID, data=event.data))
-                elif isinstance(event, h11.EndOfMessage):
-                    await self.stream.handle(EndBody(stream_id=STREAM_ID))
                 elif isinstance(event, Data):
                     # WebSocket pass through
                     await self.stream.handle(event)
@@ -269,12 +272,10 @@ class H11Protocol:
         await self._send_h11_event(h11.EndOfMessage())
 
     async def _maybe_recycle(self) -> None:
-        await self._close_stream()
-        if (
-            not self.context.terminated.is_set()
-            and self.connection.our_state is h11.DONE
-            and self.connection.their_state is h11.DONE
-        ):
+        if self.context.terminated.is_set():
+            await self.can_read.set()
+            await self.send(Closed())
+        elif self.connection.our_state is h11.DONE and self.connection.their_state is h11.DONE:
             try:
                 self.connection.start_next_cycle()
             except h11.LocalProtocolError:
@@ -284,7 +285,10 @@ class H11Protocol:
                 self.scope = None
                 await self.can_read.set()
                 await self.send(Updated(idle=True))
-        else:
+        elif (
+            self.connection.our_state is h11.MUST_CLOSE
+            and self.connection.their_state is h11.MUST_CLOSE
+        ):
             await self.can_read.set()
             await self.send(Closed())
 

@@ -413,3 +413,37 @@ async def test_protocol_handle_data_post_close(protocol: H11Protocol) -> None:
     assert protocol.stream is None
     # Key is that this doesn't error
     await protocol.handle(RawData(data=b"abcdefghij"))
+
+
+@pytest.mark.asyncio
+async def test_protocol_early_response(protocol: H11Protocol) -> None:
+    await protocol.handle(
+        RawData(data=b"POST / HTTP/1.1\r\nHost: hypercorn\r\nContent-Length: 4\r\n\r\n")
+    )
+    await protocol.stream_send(
+        Response(stream_id=1, status_code=400, headers=[(b"content-length", b"0")])
+    )
+    await protocol.stream_send(EndBody(stream_id=1))
+    await protocol.stream_send(StreamClosed(stream_id=1))
+    assert protocol.send.call_args_list == [  # type: ignore
+        call(Updated(idle=False)),
+        call(
+            RawData(
+                data=b"HTTP/1.1 400 \r\ncontent-length: 0\r\ndate: Thu, 01 Jan 1970 01:23:20 GMT\r\nserver: hypercorn-h11\r\n\r\n",  # noqa: E501
+                address=None,
+            )
+        ),
+        call(RawData(data=b"", address=None)),
+    ]
+    await protocol.handle(RawData(data=b"body"))
+    assert protocol.send.call_args_list == [  # type: ignore
+        call(Updated(idle=False)),
+        call(
+            RawData(
+                data=b"HTTP/1.1 400 \r\ncontent-length: 0\r\ndate: Thu, 01 Jan 1970 01:23:20 GMT\r\nserver: hypercorn-h11\r\n\r\n",  # noqa: E501
+                address=None,
+            )
+        ),
+        call(RawData(data=b"", address=None)),
+        call(Updated(idle=True)),
+    ]
