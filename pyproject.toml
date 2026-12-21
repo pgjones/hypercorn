@@ -98,6 +98,7 @@ warn_return_any = true
 [tool.pytest.ini_options]
 addopts = "--no-cov-on-fail --showlocals --strict-markers"
 asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "fixture-scope"
 testpaths = ["tests"]
 
 [build-system]
