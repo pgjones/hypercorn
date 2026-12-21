@@ -278,6 +278,7 @@ class WSStream:
                 ASGIWebsocketState.RESPONSE,
             }:
                 await self._send_rejection(message)
+                await self.send(StreamClosed(stream_id=self.stream_id))
             elif message["type"] == "websocket.send" and self.state == ASGIWebsocketState.CONNECTED:
                 event: WSProtoEvent
                 if message.get("bytes") is not None:
@@ -301,6 +302,7 @@ class WSStream:
                     )
                 )
                 await self.send(EndData(stream_id=self.stream_id))
+                await self.send(StreamClosed(stream_id=self.stream_id))
             else:
                 raise UnexpectedMessageError(self.state, message["type"])
 

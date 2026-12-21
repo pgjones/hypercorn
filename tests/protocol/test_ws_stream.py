@@ -335,6 +335,7 @@ async def test_send_reject(stream: WSStream) -> None:
         call(Response(stream_id=1, headers=[], status_code=200)),
         call(Body(stream_id=1, data=b"Body")),
         call(EndBody(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
     ]
     stream.config._log.access.assert_called()
 
@@ -438,6 +439,7 @@ async def test_send_connection(stream: WSStream) -> None:
         call(Data(stream_id=1, data=b"\x81\x05hello")),
         call(Data(stream_id=1, data=b"\x88\x02\x03\xe8")),
         call(EndData(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
     ]
 
 
