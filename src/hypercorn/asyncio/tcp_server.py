@@ -113,9 +113,7 @@ class TCPServer:
             self.writer.close()
             await self.writer.wait_closed()
         except (
-            BrokenPipeError,
-            ConnectionAbortedError,
-            ConnectionResetError,
+            OSError,
             RuntimeError,
             asyncio.CancelledError,
         ):
