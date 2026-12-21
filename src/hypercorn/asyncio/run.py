@@ -229,6 +229,8 @@ def _run(
 ) -> None:
     with asyncio.Runner(debug=debug, loop_factory=loop_factory) as runner:
         runner.get_loop().set_exception_handler(_exception_handler)
+        # With Python 3.16 use eager_tasks argument to Runner
+        runner.get_loop().set_task_factory(asyncio.eager_task_factory)
         runner.run(main(shutdown_trigger=shutdown_trigger))
 
 
