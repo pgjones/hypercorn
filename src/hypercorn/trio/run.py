@@ -13,7 +13,7 @@ from .tcp_server import TCPServer
 from .udp_server import UDPServer
 from .worker_context import WorkerContext
 from ..config import Config, Sockets
-from ..typing import AppWrapper, ConnectionState, LifespanState
+from ..typing import AppWrapper, LifespanState
 from ..utils import (
     check_multiprocess_shutdown_event,
     load_application,
@@ -45,44 +45,15 @@ async def worker_serve(
         await lifespan.wait_for_startup()
 
         async with trio.open_nursery() as server_nursery:
-            if sockets is None:
-                sockets = config.create_sockets()
-                for sock in sockets.secure_sockets:
-                    sock.listen(config.backlog)
-                for sock in sockets.insecure_sockets:
-                    sock.listen(config.backlog)
-
-            ssl_context = config.create_ssl_context()
-            listeners: list[trio.SSLListener[trio.SocketStream] | trio.SocketListener] = []
-            binds = []
-            for sock in sockets.secure_sockets:
-                listeners.append(
-                    trio.SSLListener(
-                        trio.SocketListener(trio.socket.from_stdlib_socket(sock)),
-                        ssl_context,
-                        https_compatible=True,
-                    )
-                )
-                bind = repr_socket_addr(sock.family, sock.getsockname())
-                binds.append(f"https://{bind}")
-                await config.log.info(f"Running on https://{bind} (CTRL + C to quit)")
-
-            for sock in sockets.insecure_sockets:
-                listeners.append(trio.SocketListener(trio.socket.from_stdlib_socket(sock)))
-                bind = repr_socket_addr(sock.family, sock.getsockname())
-                binds.append(f"http://{bind}")
-                await config.log.info(f"Running on http://{bind} (CTRL + C to quit)")
-
-            for sock in sockets.quic_sockets:
-                await server_nursery.start(
-                    UDPServer(
-                        app, config, context, ConnectionState(lifespan_state.copy()), sock
-                    ).run
-                )
-                bind = repr_socket_addr(sock.family, sock.getsockname())
-                await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
-
-            task_status.started(binds)
+            listeners = await _create_listeners(
+                app=app,
+                config=config,
+                context=context,
+                lifespan_state=lifespan_state,
+                nursery=server_nursery,
+                sockets=sockets,
+                task_status=task_status,
+            )
             try:
                 async with trio.open_nursery(strict_exception_groups=True) as nursery:
                     if shutdown_trigger is not None:
@@ -97,7 +68,7 @@ async def worker_serve(
                                 app,
                                 config,
                                 context,
-                                ConnectionState(lifespan_state.copy()),
+                                lifespan_state,
                             ),
                             listeners,
                             handler_nursery=server_nursery,
@@ -113,8 +84,56 @@ async def worker_serve(
                 await context.terminated.set()
                 server_nursery.cancel_scope.deadline = trio.current_time() + config.graceful_timeout
 
-        await lifespan.wait_for_shutdown()
-        lifespan_nursery.cancel_scope.cancel()
+                await lifespan.wait_for_shutdown()
+                lifespan_nursery.cancel_scope.cancel()
+
+
+async def _create_listeners(
+    *,
+    app: AppWrapper,
+    config: Config,
+    context: WorkerContext,
+    lifespan_state: LifespanState,
+    nursery: trio.Nursery,
+    sockets: Sockets | None,
+    task_status: trio.TaskStatus[list[str]] = trio.TASK_STATUS_IGNORED,
+) -> list[trio.SSLListener[trio.SocketStream] | trio.SocketListener]:
+    if sockets is None:
+        sockets = config.create_sockets()
+        for sock in sockets.secure_sockets:
+            sock.listen(config.backlog)
+        for sock in sockets.insecure_sockets:
+            sock.listen(config.backlog)
+
+    ssl_context = config.create_ssl_context()
+
+    listeners: list[trio.SSLListener[trio.SocketStream] | trio.SocketListener] = []
+    binds = []
+    for sock in sockets.secure_sockets:
+        listeners.append(
+            trio.SSLListener(
+                trio.SocketListener(trio.socket.from_stdlib_socket(sock)),
+                ssl_context,
+                https_compatible=True,
+            )
+        )
+        bind = repr_socket_addr(sock.family, sock.getsockname())
+        binds.append(f"https://{bind}")
+        await config.log.info(f"Running on https://{bind} (CTRL + C to quit)")
+
+    for sock in sockets.insecure_sockets:
+        listeners.append(trio.SocketListener(trio.socket.from_stdlib_socket(sock)))
+        bind = repr_socket_addr(sock.family, sock.getsockname())
+        binds.append(f"http://{bind}")
+        await config.log.info(f"Running on http://{bind} (CTRL + C to quit)")
+
+    for sock in sockets.quic_sockets:
+        await nursery.start(UDPServer(app, config, context, lifespan_state, sock).run)
+        bind = repr_socket_addr(sock.family, sock.getsockname())
+        await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
+
+    task_status.started(binds)
+    return listeners
 
 
 def trio_worker(
