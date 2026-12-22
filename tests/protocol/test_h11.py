@@ -346,6 +346,7 @@ async def test_protocol_handle_h2c_upgrade(protocol: H11Protocol) -> None:
             RawData(
                 data=(
                     b"GET / HTTP/1.1\r\nHost: hypercorn\r\n"
+                    b"connection: Upgrade, HTTP2-Settings\r\n"
                     b"upgrade: h2c\r\nhttp2-settings: abcd\r\n\r\nbbb"
                 )
             )
@@ -369,10 +370,27 @@ async def test_protocol_handle_h2c_upgrade(protocol: H11Protocol) -> None:
         (b":path", b"/"),
         (b":authority", b"hypercorn"),
         (b"host", b"hypercorn"),
+        (b"connection", b"Upgrade, HTTP2-Settings"),
         (b"upgrade", b"h2c"),
         (b"http2-settings", b"abcd"),
     ]
     assert exc_info.value.settings == b"abcd"
+
+
+@pytest.mark.asyncio
+async def test_protocol_does_not_upgrade_without_h2c_settings(protocol: H11Protocol) -> None:
+    await protocol._check_protocol(
+        h11.Request(
+            method=b"GET",
+            target=b"/",
+            headers=[
+                (b"host", b"hypercorn"),
+                (b"connection", b"Upgrade, HTTP2-Settings"),
+                (b"upgrade", b"h2c"),
+            ],
+        )
+    )
+    protocol.send.assert_not_called()  # type: ignore
 
 
 @pytest.mark.asyncio

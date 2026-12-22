@@ -192,17 +192,16 @@ class H11Protocol:
 
     async def _create_stream(self, request: h11.Request) -> None:
         upgrade_value = ""
-        connection_value = b""
+        connection_tokens: set[bytes] = set()
         for name, value in request.headers:
             sanitised_name = name.decode("latin1").strip().lower()
             if sanitised_name == "upgrade":
                 upgrade_value = value.decode("latin1").strip()
             elif sanitised_name == "connection":
-                connection_value = value
+                connection_tokens = {token.lower() for token in split_list_header(value)}
 
-        connection_tokens = split_list_header(connection_value)
         if (
-            any(token.lower() == b"upgrade" for token in connection_tokens)
+            b"upgrade" in connection_tokens
             and upgrade_value.lower() == "websocket"
             and request.method.decode("ascii").upper() == "GET"
         ):
@@ -301,19 +300,30 @@ class H11Protocol:
     async def _check_protocol(self, event: h11.Request) -> None:
         upgrade_value = ""
         has_body = False
+        connection_tokens: set[bytes] = set()
+        settings_headers = 0
         for name, value in event.headers:
             sanitised_name = name.decode("latin1").strip().lower()
             if sanitised_name == "upgrade":
                 upgrade_value = value.decode("latin1").strip()
             elif sanitised_name in {"content-length", "transfer-encoding"}:
                 has_body = True
+            elif sanitised_name == "connection":
+                connection_tokens = {token.lower() for token in split_list_header(value)}
+            elif sanitised_name == "http2-settings":
+                settings_headers += 1
 
         # h2c Upgrade requests with a body are a pain as the body must
         # be fully received in HTTP/1.1 before the upgrade response
         # and HTTP/2 takes over, so Hypercorn ignores the upgrade and
         # responds in HTTP/1.1. Use a preflight OPTIONS request to
         # initiate the upgrade if really required (or just use h2).
-        if upgrade_value.lower() == "h2c" and not has_body:
+        if (
+            upgrade_value.lower() == "h2c"
+            and not has_body
+            and settings_headers == 1
+            and {b"upgrade", b"http2-settings"} <= connection_tokens
+        ):
             await self._send_h11_event(
                 h11.InformationalResponse(
                     status_code=101,
