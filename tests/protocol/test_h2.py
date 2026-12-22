@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 from h2.connection import H2Connection
-from h2.events import ConnectionTerminated
+from h2.events import ConnectionTerminated, StreamReset
 
 from hypercorn.asyncio.worker_context import EventWrapper, WorkerContext
 from hypercorn.config import Config
@@ -87,6 +87,32 @@ async def test_protocol_handle_protocol_error() -> None:
     await protocol.handle(RawData(data=b"broken nonsense\r\n\r\n"))
     protocol.send.assert_awaited()  # type: ignore
     assert protocol.send.call_args_list == [call(Closed())]  # type: ignore
+
+
+@pytest.mark.asyncio
+async def test_protocol_handle_ordinary_connect() -> None:
+    protocol = H2Protocol(
+        Mock(),
+        Config(),
+        WorkerContext(None),
+        AsyncMock(),
+        ConnectionState({}),
+        False,
+        None,
+        None,
+        AsyncMock(),
+    )
+    client = H2Connection()
+    client.initiate_connection()
+    headers = [
+        (":method", "CONNECT"),
+        (":authority", "hypercorn"),
+    ]
+    client.send_headers(1, headers, end_stream=True)
+    await protocol.handle(RawData(data=client.data_to_send()))
+    protocol.send.assert_awaited()  # type: ignore
+    events = client.receive_data(protocol.send.call_args_list[1].args[0].data)  # type: ignore
+    assert isinstance(events[1], StreamReset)
 
 
 @pytest.mark.asyncio

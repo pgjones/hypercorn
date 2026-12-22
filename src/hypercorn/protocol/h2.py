@@ -317,13 +317,18 @@ class H2Protocol:
         await self.has_data.set()
 
     async def _create_stream(self, request: h2.events.RequestReceived) -> None:
+        raw_path: bytes | None = None
         for name, value in request.headers:
             if name == b":method":
                 method = value.decode("ascii").upper()
             elif name == b":path":
                 raw_path = value
 
-        if method == "CONNECT":
+        if raw_path is None:
+            # Must be ordinary connect
+            self.connection.reset_stream(request.stream_id)
+            return
+        elif method == "CONNECT":
             self.streams[request.stream_id] = WSStream(
                 self.app,
                 self.config,
