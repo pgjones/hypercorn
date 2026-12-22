@@ -195,7 +195,7 @@ def valid_server_name(config: Config, request: Request) -> bool:
     host = ""
     for name, value in request.headers:
         if name.lower() == b"host":
-            host = value.decode()
+            host = value.decode("latin-1")
             break
     return host in config.server_names
 
