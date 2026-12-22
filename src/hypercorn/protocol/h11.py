@@ -22,6 +22,7 @@ from .ws_stream import WSStream
 from ..config import Config
 from ..events import Closed, Event, RawData, Updated
 from ..typing import AppWrapper, ConnectionState, H11SendableEvent, TaskGroup, WorkerContext
+from ..utils import split_list_header
 
 STREAM_ID = 1
 
@@ -191,17 +192,17 @@ class H11Protocol:
 
     async def _create_stream(self, request: h11.Request) -> None:
         upgrade_value = ""
-        connection_value = ""
+        connection_value = b""
         for name, value in request.headers:
             sanitised_name = name.decode("latin1").strip().lower()
             if sanitised_name == "upgrade":
                 upgrade_value = value.decode("latin1").strip()
             elif sanitised_name == "connection":
-                connection_value = value.decode("latin1").strip()
+                connection_value = value
 
-        connection_tokens = connection_value.lower().split(",")
+        connection_tokens = split_list_header(connection_value)
         if (
-            any(token.strip() == "upgrade" for token in connection_tokens)
+            any(token.lower() == b"upgrade" for token in connection_tokens)
             and upgrade_value.lower() == "websocket"
             and request.method.decode("ascii").upper() == "GET"
         ):

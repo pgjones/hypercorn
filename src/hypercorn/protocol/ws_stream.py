@@ -18,7 +18,7 @@ from wsproto.events import (
 from wsproto.extensions import Extension, PerMessageDeflate
 from wsproto.frame_protocol import CloseReason
 from wsproto.handshake import server_extensions_handshake, WEBSOCKET_VERSION
-from wsproto.utilities import generate_accept_token, LocalProtocolError, split_comma_header
+from wsproto.utilities import generate_accept_token, LocalProtocolError
 
 from .events import Body, Data, EndBody, EndData, Event, Request, Response, StreamClosed
 from ..config import Config
@@ -34,6 +34,7 @@ from ..typing import (
 )
 from ..utils import (
     build_and_validate_headers,
+    split_list_header,
     suppress_body,
     UnexpectedMessageError,
     valid_server_name,
@@ -58,7 +59,7 @@ class Handshake:
     def __init__(self, headers: list[tuple[bytes, bytes]], http_version: str) -> None:
         self.accepted = False
         self.http_version = http_version
-        self.connection_tokens: list[str] | None = None
+        self.connection_tokens: list[bytes] | None = None
         self.extensions: list[str] | None = None
         self.key: bytes | None = None
         self.subprotocols: list[str] | None = None
@@ -67,13 +68,17 @@ class Handshake:
         for name, value in headers:
             name = name.lower()
             if name == b"connection":
-                self.connection_tokens = split_comma_header(value)
+                self.connection_tokens = split_list_header(value)
             elif name == b"sec-websocket-extensions":
-                self.extensions = split_comma_header(value)
+                self.extensions = [
+                    extension.decode("latin-1") for extension in split_list_header(value)
+                ]
             elif name == b"sec-websocket-key":
                 self.key = value
             elif name == b"sec-websocket-protocol":
-                self.subprotocols = split_comma_header(value)
+                self.subprotocols = [
+                    extension.decode("latin-1") for extension in split_list_header(value)
+                ]
             elif name == b"sec-websocket-version":
                 self.version = value
             elif name == b"upgrade":
@@ -86,7 +91,7 @@ class Handshake:
             if self.key is None:
                 return False
             if self.connection_tokens is None or not any(
-                token.lower() == "upgrade" for token in self.connection_tokens
+                token.lower() == b"upgrade" for token in self.connection_tokens
             ):
                 return False
             if self.upgrade.lower() != b"websocket":

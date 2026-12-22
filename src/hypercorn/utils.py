@@ -221,3 +221,24 @@ def is_asgi(app: Any) -> bool:
     elif hasattr(app, "__call__"):
         return inspect.iscoroutinefunction(app.__call__)
     return False
+
+
+def split_list_header(header: bytes) -> list[bytes]:
+    parts = []
+    current = bytearray()
+    in_quotes = False
+
+    for char in header:
+        if char == ord('"'):
+            in_quotes = not in_quotes
+        elif char == ord(",") and not in_quotes:
+            parts.append(current)
+            current = bytearray()
+        else:
+            current.append(char)
+
+    if in_quotes:
+        return []
+
+    parts.append(current)
+    return [bytes(part).strip(b" \t") for part in parts]

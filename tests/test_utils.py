@@ -10,6 +10,7 @@ from hypercorn.utils import (
     build_and_validate_headers,
     filter_pseudo_headers,
     is_asgi,
+    split_list_header,
     suppress_body,
 )
 
@@ -80,3 +81,22 @@ def test_filter_pseudo_headers_no_authority() -> None:
         [(b"host", b"quart"), (b":path", b"/"), (b"user-agent", b"something")]
     )
     assert result == [(b"host", b"quart"), (b"user-agent", b"something")]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (b"a,b,c", [b"a", b"b", b"c"]),
+        (b"abc", [b"abc"]),
+        (b"", [b""]),
+        (b"  a , b\t", [b"a", b"b"]),
+        (b"a,,b", [b"a", b"", b"b"]),
+        (b",a,", [b"", b"a", b""]),
+        (b'a, "b, c", d', [b"a", b"b, c", b"d"]),
+        (b'"a,b","c,d"', [b"a,b", b"c,d"]),
+        (b'a,"",b', [b"a", b"", b"b"]),
+        (b'x="1,2",y', [b"x=1,2", b"y"]),
+    ],
+)
+def test_split_list_header(text: bytes, expected: list[bytes]) -> None:
+    assert split_list_header(text) == expected
