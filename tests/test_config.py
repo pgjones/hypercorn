@@ -4,6 +4,7 @@ import os
 import socket
 import ssl
 import sys
+from pathlib import Path
 from unittest.mock import Mock, NonCallableMock
 
 import pytest
@@ -169,6 +170,34 @@ def test_create_sockets_preserves_inherited_fd_on_later_failure() -> None:
         with pytest.raises(OSError):
             config.create_sockets()
         assert inherited.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_STREAM
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="requires unix sockets")
+def test_create_sockets_removes_unix_path_on_later_failure(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    # A relative bind keeps the path under the platform's sun_path limit.
+    monkeypatch.chdir(tmp_path)
+    with socket.create_server(("127.0.0.1", 0)) as occupied:
+        config = Config()
+        config.bind = ["unix:hypercorn.sock", f"127.0.0.1:{occupied.getsockname()[1]}"]
+        with pytest.raises(OSError):
+            config.create_sockets()
+    assert not (tmp_path / "hypercorn.sock").exists()
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="requires unix sockets")
+def test_create_sockets_keeps_existing_file_when_unix_bind_fails(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    existing = tmp_path / "hypercorn.sock"
+    existing.write_text("not a socket")
+    config = Config()
+    config.bind = ["unix:hypercorn.sock"]
+    with pytest.raises(OSError):
+        config.create_sockets()
+    assert existing.read_text() == "not a socket"
 
 
 def test_unix_bind_failure_restores_umask(monkeypatch: MonkeyPatch) -> None:

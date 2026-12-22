@@ -10,7 +10,7 @@ import sys
 import types
 import warnings
 from collections.abc import Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from ssl import (
     create_default_context,
@@ -38,6 +38,12 @@ SECONDS = 1.0
 
 FilePath = bytes | os.PathLike | str
 SocketKind = int | socket.SocketKind
+
+
+def _remove_unix_path(path: str) -> None:
+    # An error here would replace the bind error that triggered the cleanup.
+    with suppress(OSError):
+        os.unlink(path)
 
 
 @dataclass
@@ -279,6 +285,7 @@ class Config:
                     previous_umask = os.umask(self.umask) if self.umask is not None else None
                     try:
                         sock.bind(binding)
+                        group.callback(_remove_unix_path, binding)
                         if self.user is not None and self.group is not None:
                             os.chown(binding, self.user, self.group)
                     finally:
