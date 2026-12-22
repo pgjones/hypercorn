@@ -67,6 +67,7 @@ request body.
 
 It is up to the framework to guard against this attack. This is to
 allow the framework to consume the request body if desired.
+Alternatively a read timeout can be set in the configuration.
 
 No response consumption
 -----------------------
