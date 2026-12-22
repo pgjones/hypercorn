@@ -25,7 +25,7 @@ from .wsgi_applications import (
 
 @pytest.mark.trio
 async def test_wsgi_trio() -> None:
-    app = WSGIWrapper(wsgi_app_echo_body, 2**16)
+    app = WSGIWrapper(wsgi_app_echo_body, drop_underscore_headers=True, max_body_size=2**16)
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},
@@ -83,7 +83,7 @@ async def _run_app(app: WSGIWrapper, scope: HTTPScope, body: bytes = b"") -> lis
 
 @pytest.mark.asyncio
 async def test_wsgi_asyncio() -> None:
-    app = WSGIWrapper(wsgi_app_echo_body, 2**16)
+    app = WSGIWrapper(wsgi_app_echo_body, drop_underscore_headers=True, max_body_size=2**16)
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},
@@ -117,7 +117,7 @@ async def test_wsgi_asyncio() -> None:
 
 @pytest.mark.asyncio
 async def test_max_body_size() -> None:
-    app = WSGIWrapper(wsgi_app_echo_body, 4)
+    app = WSGIWrapper(wsgi_app_echo_body, drop_underscore_headers=True, max_body_size=4)
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},
@@ -143,7 +143,7 @@ async def test_max_body_size() -> None:
 
 @pytest.mark.asyncio
 async def test_no_start_response() -> None:
-    app = WSGIWrapper(wsgi_app_no_start_response, 2**16)
+    app = WSGIWrapper(wsgi_app_no_start_response, drop_underscore_headers=True, max_body_size=2**16)
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},
@@ -181,7 +181,7 @@ def test_build_environ_encoding() -> None:
         "extensions": {},
         "state": ConnectionState({}),
     }
-    environ = _build_environ(scope, b"")
+    environ = _build_environ(scope, b"", True)
     assert environ["SCRIPT_NAME"] == "/中".encode().decode("latin-1")
     assert environ["PATH_INFO"] == "/文".encode().decode("latin-1")
 
@@ -204,13 +204,13 @@ def test_build_environ_root_path() -> None:
         "state": ConnectionState({}),
     }
     with pytest.raises(InvalidPathError):
-        _build_environ(scope, b"")
+        _build_environ(scope, b"", True)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wsgi_app", [wsgi_app_simple, wsgi_app_generator])
 async def test_wsgi_protocol(wsgi_app: Callable) -> None:
-    app = WSGIWrapper(wsgi_app, 2**16)
+    app = WSGIWrapper(wsgi_app, drop_underscore_headers=True, max_body_size=2**16)
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},
@@ -244,7 +244,7 @@ async def test_wsgi_protocol(wsgi_app: Callable) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wsgi_app", [wsgi_app_no_body, wsgi_app_generator_no_body])
 async def test_wsgi_protocol_no_body(wsgi_app: Callable) -> None:
-    app = WSGIWrapper(wsgi_app, 2**16)
+    app = WSGIWrapper(wsgi_app, drop_underscore_headers=True, max_body_size=2**16)
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},
@@ -275,7 +275,9 @@ async def test_wsgi_protocol_no_body(wsgi_app: Callable) -> None:
 
 @pytest.mark.asyncio
 async def test_wsgi_protocol_overwrite_start_response() -> None:
-    app = WSGIWrapper(wsgi_app_generator_delayed_start_response, 2**16)
+    app = WSGIWrapper(
+        wsgi_app_generator_delayed_start_response, drop_underscore_headers=True, max_body_size=2**16
+    )
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},
@@ -309,7 +311,11 @@ async def test_wsgi_protocol_overwrite_start_response() -> None:
 
 @pytest.mark.asyncio
 async def test_wsgi_protocol_multiple_start_response_no_exc_info() -> None:
-    app = WSGIWrapper(wsgi_app_multiple_start_response_no_exc_info, 2**16)
+    app = WSGIWrapper(
+        wsgi_app_multiple_start_response_no_exc_info,
+        drop_underscore_headers=True,
+        max_body_size=2**16,
+    )
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},
@@ -333,7 +339,11 @@ async def test_wsgi_protocol_multiple_start_response_no_exc_info() -> None:
 
 @pytest.mark.asyncio
 async def test_wsgi_protocol_multiple_start_response_after_body() -> None:
-    app = WSGIWrapper(wsgi_app_generator_multiple_start_response_after_body, 2**16)
+    app = WSGIWrapper(
+        wsgi_app_generator_multiple_start_response_after_body,
+        drop_underscore_headers=True,
+        max_body_size=2**16,
+    )
     scope: HTTPScope = {
         "http_version": "1.1",
         "asgi": {},

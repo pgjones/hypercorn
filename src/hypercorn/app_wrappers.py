@@ -36,8 +36,15 @@ class ASGIWrapper:
 
 
 class WSGIWrapper:
-    def __init__(self, app: WSGIFramework, max_body_size: int) -> None:
+    def __init__(
+        self,
+        app: WSGIFramework,
+        *,
+        drop_underscore_headers: bool,
+        max_body_size: int,
+    ) -> None:
         self.app = app
+        self.drop_underscore_headers = drop_underscore_headers
         self.max_body_size = max_body_size
 
     async def __call__(
@@ -77,7 +84,7 @@ class WSGIWrapper:
                 break
 
         try:
-            environ = _build_environ(scope, bytes(body))
+            environ = _build_environ(scope, bytes(body), self.drop_underscore_headers)
         except InvalidPathError:
             await send({"type": "http.response.start", "status": 404, "headers": []})
         else:
@@ -156,7 +163,7 @@ class WSGIWrapper:
                 response_body.close()
 
 
-def _build_environ(scope: HTTPScope, body: bytes) -> dict:
+def _build_environ(scope: HTTPScope, body: bytes, drop_underscore_headers: bool) -> dict:
     server = scope.get("server") or ("localhost", 80)
     path = scope["path"]
     script_name = scope.get("root_path", "")
@@ -188,7 +195,9 @@ def _build_environ(scope: HTTPScope, body: bytes) -> dict:
 
     for raw_name, raw_value in scope.get("headers", []):
         name = raw_name.decode("latin1")
-        if name == "content-length":
+        if "_" in name and drop_underscore_headers:
+            continue
+        elif name == "content-length":
             corrected_name = "CONTENT_LENGTH"
         elif name == "content-type":
             corrected_name = "CONTENT_TYPE"

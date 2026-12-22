@@ -107,6 +107,7 @@ class Config:
     websocket_ping_interval: float | None = None
     worker_class = "asyncio"
     workers = 1
+    wsgi_drop_underscore_headers = True
     wsgi_max_body_size = 16 * 1024 * 1024 * BYTES
 
     def set_cert_reqs(self, value: int) -> None:

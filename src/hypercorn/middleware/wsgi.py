@@ -19,7 +19,9 @@ class InvalidPathError(Exception):
 
 class _WSGIMiddleware:
     def __init__(self, wsgi_app: WSGIFramework, max_body_size: int = MAX_BODY_SIZE) -> None:
-        self.wsgi_app = WSGIWrapper(wsgi_app, max_body_size)
+        self.wsgi_app = WSGIWrapper(
+            wsgi_app, drop_underscore_headers=True, max_body_size=max_body_size
+        )
         self.max_body_size = max_body_size
 
     async def __call__(
