@@ -256,19 +256,16 @@ class H2Protocol:
                 if self.keep_alive_requests > self.config.keep_alive_max_requests:
                     self.connection.close_connection()
             elif isinstance(event, h2.events.DataReceived):
-                await self.streams[event.stream_id].handle(
-                    Body(stream_id=event.stream_id, data=event.data)
-                )
+                if event.stream_id in self.streams:  # Not present if response already sent
+                    await self.streams[event.stream_id].handle(
+                        Body(stream_id=event.stream_id, data=event.data)
+                    )
                 self.connection.acknowledge_received_data(
                     event.flow_controlled_length, event.stream_id
                 )
             elif isinstance(event, h2.events.StreamEnded):
-                try:
+                if event.stream_id in self.streams:  # Not present if response already sent
                     await self.streams[event.stream_id].handle(EndBody(stream_id=event.stream_id))
-                except KeyError:
-                    # Response sent before full request received,
-                    # nothing to do already closed.
-                    pass
             elif isinstance(event, h2.events.StreamReset):
                 await self._close_stream(event.stream_id)
                 await self._window_updated(event.stream_id)
