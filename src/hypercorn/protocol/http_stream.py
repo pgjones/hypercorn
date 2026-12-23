@@ -90,7 +90,7 @@ class HTTPStream:
                 "asgi": {"spec_version": "2.1", "version": "3.0"},
                 "method": event.method,
                 "scheme": self.scheme,
-                "path": unquote(path.decode("ascii")),
+                "path": unquote(path.decode("latin-1")),
                 "raw_path": path,
                 "query_string": query_string,
                 "root_path": self.config.root_path,

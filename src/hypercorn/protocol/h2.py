@@ -253,7 +253,7 @@ class H2Protocol:
                     await self._create_stream(event)
                     await self.send(Updated(idle=False))
 
-                if self.keep_alive_requests > self.config.keep_alive_max_requests:
+                if self.keep_alive_requests >= self.config.keep_alive_max_requests:
                     self.connection.close_connection()
             elif isinstance(event, h2.events.DataReceived):
                 if event.stream_id in self.streams:  # Not present if response already sent
