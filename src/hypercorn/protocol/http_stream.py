@@ -26,6 +26,7 @@ from ..typing import (
 )
 from ..utils import (
     build_and_validate_headers,
+    ClientDisconnectedError,
     suppress_body,
     UnexpectedMessageError,
     valid_server_name,
@@ -87,7 +88,7 @@ class HTTPStream:
             self.scope = {
                 "type": "http",
                 "http_version": event.http_version,
-                "asgi": {"spec_version": "2.1", "version": "3.0"},
+                "asgi": {"spec_version": "2.4", "version": "3.0"},
                 "method": event.method,
                 "scheme": self.scheme,
                 "path": unquote(path.decode("latin-1")),
@@ -138,6 +139,9 @@ class HTTPStream:
                 if self.state == ASGIHTTPState.REQUEST:
                     await self._send_error_response(500)
                 await self.send(StreamClosed(stream_id=self.stream_id))
+                return
+        elif self.closed:
+            raise ClientDisconnectedError()
         else:
             if message["type"] == "http.response.start" and self.state == ASGIHTTPState.REQUEST:
                 self.response = message

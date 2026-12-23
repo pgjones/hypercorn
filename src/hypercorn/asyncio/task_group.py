@@ -8,6 +8,7 @@ from typing import Any
 
 from ..config import Config
 from ..typing import AppWrapper, ASGIReceiveCallable, ASGIReceiveEvent, ASGISendEvent, Scope
+from ..utils import ClientDisconnectedError
 
 
 async def _handle(
@@ -23,6 +24,15 @@ async def _handle(
         await app(scope, receive, send, sync_spawn, call_soon)
     except asyncio.CancelledError:
         raise
+    except ClientDisconnectedError:
+        pass
+    except BaseExceptionGroup as error:
+        _, other_errors = error.split(asyncio.CancelledError)
+        if other_errors is not None:
+            await config.log.exception("Error in ASGI Framework")
+            await send(None)
+        else:
+            raise
     except Exception:
         await config.log.exception("Error in ASGI Framework")
     finally:
