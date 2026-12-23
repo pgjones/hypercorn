@@ -315,17 +315,20 @@ class H2Protocol:
 
     async def _create_stream(self, request: h2.events.RequestReceived) -> None:
         raw_path: bytes | None = None
+        protocol: bytes | None = None
         for name, value in request.headers:
             if name == b":method":
-                method = value.decode("ascii").upper()
+                method = value.upper()
             elif name == b":path":
                 raw_path = value
+            elif name == b":protocol":
+                protocol = value
 
-        if raw_path is None:
-            # Must be ordinary connect
+        if method == b"CONNECT" and (raw_path is None or protocol != b"websocket"):
+            # Must be ordinary connect or non-websocket
             self.connection.reset_stream(request.stream_id)
             return
-        elif method == "CONNECT":
+        elif method == b"CONNECT":
             self.streams[request.stream_id] = WSStream(
                 self.app,
                 self.config,
@@ -363,7 +366,7 @@ class H2Protocol:
                 stream_id=request.stream_id,
                 headers=filter_pseudo_headers(request.headers),
                 http_version="2",
-                method=method,
+                method=method.decode("latin-1"),
                 raw_path=raw_path,
                 state=self.connection_state,
             )
