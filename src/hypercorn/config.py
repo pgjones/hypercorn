@@ -4,6 +4,7 @@ import importlib
 import importlib.util
 import logging
 import os
+import platform
 import socket
 import stat
 import tomllib
@@ -255,7 +256,12 @@ class Config:
                         pass
                 binding = (host, port)
 
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if platform.system() == "Windows":
+                sock.setsockopt(
+                    socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1  # type: ignore[attr-defined]
+                )
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
             if bind.startswith("unix:"):
                 if self.umask is not None:
