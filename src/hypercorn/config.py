@@ -104,6 +104,7 @@ class Config:
     user: int | None = None
     verify_flags: VerifyFlags | None = None
     verify_mode: VerifyMode | None = None
+    websocket_enable_per_message_deflate: bool = True
     websocket_max_message_size = 16 * 1024 * 1024 * BYTES
     websocket_ping_interval: float | None = None
     worker_class = "asyncio"

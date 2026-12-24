@@ -57,10 +57,17 @@ class FrameTooLargeError(Exception):
 
 
 class Handshake:
-    def __init__(self, headers: list[tuple[bytes, bytes]], http_version: str) -> None:
+    def __init__(
+        self,
+        headers: list[tuple[bytes, bytes]],
+        http_version: str,
+        *,
+        enable_per_message_deflate: bool,
+    ) -> None:
         self.accepted = False
         self.http_version = http_version
         self.connection_tokens: list[bytes] | None = None
+        self.enable_per_message_deflate = enable_per_message_deflate
         self.extensions: list[str] | None = None
         self.key: bytes | None = None
         self.subprotocols: list[str] | None = None
@@ -114,7 +121,9 @@ class Handshake:
             else:
                 headers.append((b"sec-websocket-protocol", subprotocol.encode()))
 
-        extensions: list[Extension] = [PerMessageDeflate()]
+        extensions: list[Extension] = []
+        if self.enable_per_message_deflate:
+            extensions.append(PerMessageDeflate())
         accepts = None
         if self.extensions is not None:
             accepts = server_extensions_handshake(self.extensions, extensions)
@@ -211,7 +220,11 @@ class WSStream:
             return
         elif isinstance(event, Request):
             self.start_time = time()
-            self.handshake = Handshake(event.headers, event.http_version)
+            self.handshake = Handshake(
+                event.headers,
+                event.http_version,
+                enable_per_message_deflate=self.config.websocket_enable_per_message_deflate,
+            )
             path, _, query_string = event.raw_path.partition(b"?")
             self.scope = {
                 "type": "websocket",
