@@ -105,6 +105,9 @@ def run(config: Config) -> int:
                 active = False
 
         for process in processes:
+            process.join(timeout=config.graceful_timeout)
+
+        for process in processes:
             process.terminate()
 
         exitcode = _join_exited(processes) if exitcode == 0 else exitcode
