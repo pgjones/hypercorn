@@ -107,7 +107,7 @@ def run(config: Config) -> int:
         for process in processes:
             process.terminate()
 
-        exitcode = _join_exited(processes) if exitcode != 0 else exitcode
+        exitcode = _join_exited(processes) if exitcode == 0 else exitcode
 
         for sock in sockets.secure_sockets:
             sock.close()
