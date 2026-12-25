@@ -270,17 +270,17 @@ class WSStream:
                 await self.app_put({"type": "websocket.disconnect", "code": code})
 
     async def app_send(self, message: ASGISendEvent | None) -> None:
-
         if message is None:  # ASGI App has finished sending messages
-            # Cleanup if required
-            if self.state == ASGIWebsocketState.HANDSHAKE:
-                await self._send_error_response(500)
-                await self.config.log.access(
-                    self.scope, {"status": 500, "headers": []}, time() - self.start_time
-                )
-            elif self.state == ASGIWebsocketState.CONNECTED:
-                await self._send_wsproto_event(CloseConnection(code=CloseReason.INTERNAL_ERROR))
-            await self.send(StreamClosed(stream_id=self.stream_id))
+            if not self.closed:
+                # Cleanup if required
+                if self.state == ASGIWebsocketState.HANDSHAKE:
+                    await self._send_error_response(500)
+                    await self.config.log.access(
+                        self.scope, {"status": 500, "headers": []}, time() - self.start_time
+                    )
+                elif self.state == ASGIWebsocketState.CONNECTED:
+                    await self._send_wsproto_event(CloseConnection(code=CloseReason.INTERNAL_ERROR))
+                await self.send(StreamClosed(stream_id=self.stream_id))
         elif self.closed:
             raise ClientDisconnectedError()
         else:

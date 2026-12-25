@@ -139,7 +139,6 @@ class HTTPStream:
                 if self.state == ASGIHTTPState.REQUEST:
                     await self._send_error_response(500)
                 await self.send(StreamClosed(stream_id=self.stream_id))
-                return
         elif self.closed:
             raise ClientDisconnectedError()
         else:
