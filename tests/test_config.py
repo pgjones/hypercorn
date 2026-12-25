@@ -4,6 +4,7 @@ import os
 import socket
 import ssl
 import sys
+from pathlib import Path
 from unittest.mock import Mock, NonCallableMock
 
 import pytest
@@ -141,6 +142,77 @@ def test_create_sockets_multiple(monkeypatch: MonkeyPatch) -> None:
     config.bind = ["127.0.0.1", "unix:/tmp/hypercorn.sock"]
     sockets = config.create_sockets()
     assert len(sockets.insecure_sockets) == 2
+
+
+@pytest.mark.parametrize("separate_groups", [False, True])
+def test_create_sockets_closes_all_binds_on_failure(
+    monkeypatch: MonkeyPatch, separate_groups: bool
+) -> None:
+    first, second = Mock(), Mock()
+    second.bind.side_effect = OSError("address in use")
+    monkeypatch.setattr(socket, "socket", Mock(side_effect=[first, second]))
+    config = Config()
+    if separate_groups:
+        config.certfile = config.keyfile = "test"
+        config.insecure_bind = ["127.0.0.1:8001"]
+    else:
+        config.bind = ["127.0.0.1:8000", "127.0.0.1:8001"]
+    with pytest.raises(OSError, match="address in use"):
+        config.create_sockets()
+    first.close.assert_called_once_with()
+    second.close.assert_called_once_with()
+
+
+def test_create_sockets_preserves_inherited_fd_on_later_failure() -> None:
+    with socket.socket() as inherited, socket.create_server(("127.0.0.1", 0)) as occupied:
+        config = Config()
+        config.bind = [f"fd://{inherited.fileno()}", f"127.0.0.1:{occupied.getsockname()[1]}"]
+        with pytest.raises(OSError):
+            config.create_sockets()
+        assert inherited.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_STREAM
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="requires unix sockets")
+def test_create_sockets_removes_unix_path_on_later_failure(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    # A relative bind keeps the path under the platform's sun_path limit.
+    monkeypatch.chdir(tmp_path)
+    with socket.create_server(("127.0.0.1", 0)) as occupied:
+        config = Config()
+        config.bind = ["unix:hypercorn.sock", f"127.0.0.1:{occupied.getsockname()[1]}"]
+        with pytest.raises(OSError):
+            config.create_sockets()
+    assert not (tmp_path / "hypercorn.sock").exists()
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="requires unix sockets")
+def test_create_sockets_keeps_existing_file_when_unix_bind_fails(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    existing = tmp_path / "hypercorn.sock"
+    existing.write_text("not a socket")
+    config = Config()
+    config.bind = ["unix:hypercorn.sock"]
+    with pytest.raises(OSError):
+        config.create_sockets()
+    assert existing.read_text() == "not a socket"
+
+
+def test_unix_bind_failure_restores_umask(monkeypatch: MonkeyPatch) -> None:
+    sock = Mock()
+    sock.bind.side_effect = OSError("bind failed")
+    monkeypatch.setattr(socket, "socket", Mock(return_value=sock))
+    umask = Mock(return_value=0o022)
+    monkeypatch.setattr(os, "umask", umask)
+    config = Config()
+    config.bind = ["unix:/missing/hypercorn.sock"]
+    config.umask = 0o077
+    with pytest.raises(OSError, match="bind failed"):
+        config.create_sockets()
+    assert [call.args[0] for call in umask.call_args_list] == [0o077, 0o022]
+    sock.close.assert_called_once_with()
 
 
 def test_response_headers(monkeypatch: MonkeyPatch) -> None:
