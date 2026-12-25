@@ -247,16 +247,16 @@ class WSStream:
                 await self._send_error_response(404)
                 self.closed = True
             elif not self.handshake.is_valid():
-                await self._send_error_response(400)
                 self.closed = True
+                await self._send_error_response(400)
             else:
                 self.app_put = await self.task_group.spawn_app(
                     self.app, self.config, self.scope, self.app_send
                 )
                 await self.app_put({"type": "websocket.connect"})
         elif isinstance(event, (Body, Data)) and not self.handshake.accepted:
-            await self._send_error_response(400)
             self.closed = True
+            await self._send_error_response(400)
         elif isinstance(event, (Body, Data)):
             self.connection.receive_data(event.data)
             await self._handle_events()
