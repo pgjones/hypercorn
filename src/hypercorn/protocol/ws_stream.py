@@ -18,7 +18,7 @@ from wsproto.events import (
 from wsproto.extensions import Extension, PerMessageDeflate
 from wsproto.frame_protocol import CloseReason
 from wsproto.handshake import server_extensions_handshake, WEBSOCKET_VERSION
-from wsproto.utilities import generate_accept_token, LocalProtocolError, split_comma_header
+from wsproto.utilities import generate_accept_token, LocalProtocolError
 
 from .events import Body, Data, EndBody, EndData, Event, Request, Response, StreamClosed
 from ..config import Config
@@ -34,6 +34,8 @@ from ..typing import (
 )
 from ..utils import (
     build_and_validate_headers,
+    ClientDisconnectedError,
+    split_list_header,
     suppress_body,
     UnexpectedMessageError,
     valid_server_name,
@@ -55,10 +57,17 @@ class FrameTooLargeError(Exception):
 
 
 class Handshake:
-    def __init__(self, headers: list[tuple[bytes, bytes]], http_version: str) -> None:
+    def __init__(
+        self,
+        headers: list[tuple[bytes, bytes]],
+        http_version: str,
+        *,
+        enable_per_message_deflate: bool,
+    ) -> None:
         self.accepted = False
         self.http_version = http_version
-        self.connection_tokens: list[str] | None = None
+        self.connection_tokens: list[bytes] | None = None
+        self.enable_per_message_deflate = enable_per_message_deflate
         self.extensions: list[str] | None = None
         self.key: bytes | None = None
         self.subprotocols: list[str] | None = None
@@ -67,13 +76,17 @@ class Handshake:
         for name, value in headers:
             name = name.lower()
             if name == b"connection":
-                self.connection_tokens = split_comma_header(value)
+                self.connection_tokens = split_list_header(value)
             elif name == b"sec-websocket-extensions":
-                self.extensions = split_comma_header(value)
+                self.extensions = [
+                    extension.decode("latin-1") for extension in split_list_header(value)
+                ]
             elif name == b"sec-websocket-key":
                 self.key = value
             elif name == b"sec-websocket-protocol":
-                self.subprotocols = split_comma_header(value)
+                self.subprotocols = [
+                    extension.decode("latin-1") for extension in split_list_header(value)
+                ]
             elif name == b"sec-websocket-version":
                 self.version = value
             elif name == b"upgrade":
@@ -86,7 +99,7 @@ class Handshake:
             if self.key is None:
                 return False
             if self.connection_tokens is None or not any(
-                token.lower() == "upgrade" for token in self.connection_tokens
+                token.lower() == b"upgrade" for token in self.connection_tokens
             ):
                 return False
             if self.upgrade.lower() != b"websocket":
@@ -108,7 +121,9 @@ class Handshake:
             else:
                 headers.append((b"sec-websocket-protocol", subprotocol.encode()))
 
-        extensions: list[Extension] = [PerMessageDeflate()]
+        extensions: list[Extension] = []
+        if self.enable_per_message_deflate:
+            extensions.append(PerMessageDeflate())
         accepts = None
         if self.extensions is not None:
             accepts = server_extensions_handshake(self.extensions, extensions)
@@ -205,11 +220,15 @@ class WSStream:
             return
         elif isinstance(event, Request):
             self.start_time = time()
-            self.handshake = Handshake(event.headers, event.http_version)
+            self.handshake = Handshake(
+                event.headers,
+                event.http_version,
+                enable_per_message_deflate=self.config.websocket_enable_per_message_deflate,
+            )
             path, _, query_string = event.raw_path.partition(b"?")
             self.scope = {
                 "type": "websocket",
-                "asgi": {"spec_version": "2.3", "version": "3.0"},
+                "asgi": {"spec_version": "2.4", "version": "3.0"},
                 "scheme": self.scheme,
                 "http_version": event.http_version,
                 "path": unquote(path.decode("ascii")),
@@ -251,9 +270,6 @@ class WSStream:
                 await self.app_put({"type": "websocket.disconnect", "code": code})
 
     async def app_send(self, message: ASGISendEvent | None) -> None:
-        if self.closed:
-            # Allow app to finish after close
-            return
 
         if message is None:  # ASGI App has finished sending messages
             # Cleanup if required
@@ -265,6 +281,8 @@ class WSStream:
             elif self.state == ASGIWebsocketState.CONNECTED:
                 await self._send_wsproto_event(CloseConnection(code=CloseReason.INTERNAL_ERROR))
             await self.send(StreamClosed(stream_id=self.stream_id))
+        elif self.closed:
+            raise ClientDisconnectedError()
         else:
             if message["type"] == "websocket.accept" and self.state == ASGIWebsocketState.HANDSHAKE:
                 await self._accept(message)
@@ -278,6 +296,7 @@ class WSStream:
                 ASGIWebsocketState.RESPONSE,
             }:
                 await self._send_rejection(message)
+                await self.send(StreamClosed(stream_id=self.stream_id))
             elif message["type"] == "websocket.send" and self.state == ASGIWebsocketState.CONNECTED:
                 event: WSProtoEvent
                 if message.get("bytes") is not None:
@@ -301,6 +320,7 @@ class WSStream:
                     )
                 )
                 await self.send(EndData(stream_id=self.stream_id))
+                await self.send(StreamClosed(stream_id=self.stream_id))
             else:
                 raise UnexpectedMessageError(self.state, message["type"])
 
@@ -310,9 +330,11 @@ class WSStream:
                 try:
                     self.buffer.extend(event)
                 except FrameTooLargeError:
+                    self.buffer.clear()
                     await self._send_wsproto_event(
                         CloseConnection(code=CloseReason.MESSAGE_TOO_BIG)
                     )
+                    await self.send(StreamClosed(stream_id=self.stream_id))
                     break
 
                 if event.message_finished:

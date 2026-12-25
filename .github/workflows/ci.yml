@@ -22,18 +22,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {name: '3.15', python: '3.15', tox: py315}
           - {name: '3.14', python: '3.14', tox: py314}
           - {name: '3.13', python: '3.13', tox: py313}
-          - {name: '3.12', python: '3.12', tox: py312}
-          - {name: '3.11', python: '3.11', tox: py311}
-          - {name: '3.10', python: '3.10', tox: py310}
-          - {name: 'format', python: '3.14', tox: format}
-          - {name: 'mypy', python: '3.14', tox: mypy}
-          - {name: 'pep8', python: '3.14', tox: pep8}
-          - {name: 'package', python: '3.14', tox: package}
+          - {name: 'format', python: '3.15', tox: format}
+          - {name: 'mypy', python: '3.15', tox: mypy}
+          - {name: 'pep8', python: '3.15', tox: pep8}
+          - {name: 'package', python: '3.15', tox: package}
 
     steps:
-      - uses: pgjones/actions/tox@dbbee601c084d000c4fc711d4b27cb306e15ead1 # v1
+      - uses: pgjones/actions/tox@64fb3fd1840712671bd6f792e5b803f53f63fbdf # v1.1
         with:
           environment: ${{ matrix.tox }}
 
@@ -53,13 +51,13 @@ jobs:
           - {name: 'trio', worker: 'trio'}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"
+          python-version: "3.15"
 
       - name: update pip
         run: |
@@ -95,13 +93,13 @@ jobs:
           - {name: 'trio', worker: 'trio'}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"
+          python-version: "3.15"
 
       - name: update pip
         run: |
@@ -125,4 +123,4 @@ jobs:
       contents: read
 
     steps:
-      - uses: pgjones/actions/zizmor@dbbee601c084d000c4fc711d4b27cb306e15ead1 # v1
+      - uses: pgjones/actions/zizmor@64fb3fd1840712671bd6f792e5b803f53f63fbdf # v1.1

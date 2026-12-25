@@ -26,13 +26,14 @@ from ..typing import (
 )
 from ..utils import (
     build_and_validate_headers,
+    ClientDisconnectedError,
     suppress_body,
     UnexpectedMessageError,
     valid_server_name,
 )
 
 TRAILERS_VERSIONS = {"2", "3"}
-PUSH_VERSIONS = {"2", "3"}
+PUSH_VERSIONS = {"2"}
 EARLY_HINTS_VERSIONS = {"2", "3"}
 
 
@@ -87,10 +88,10 @@ class HTTPStream:
             self.scope = {
                 "type": "http",
                 "http_version": event.http_version,
-                "asgi": {"spec_version": "2.1", "version": "3.0"},
+                "asgi": {"spec_version": "2.4", "version": "3.0"},
                 "method": event.method,
                 "scheme": self.scheme,
-                "path": unquote(path.decode("ascii")),
+                "path": unquote(path.decode("latin-1")),
                 "raw_path": path,
                 "query_string": query_string,
                 "root_path": self.config.root_path,
@@ -138,6 +139,9 @@ class HTTPStream:
                 if self.state == ASGIHTTPState.REQUEST:
                     await self._send_error_response(500)
                 await self.send(StreamClosed(stream_id=self.stream_id))
+                return
+        elif self.closed:
+            raise ClientDisconnectedError()
         else:
             if message["type"] == "http.response.start" and self.state == ASGIHTTPState.REQUEST:
                 self.response = message
@@ -204,7 +208,7 @@ class HTTPStream:
                 and self.state == ASGIHTTPState.REQUEST
             ):
                 for name, value in self.scope["headers"]:
-                    if name == b"te" and value == b"trailers":
+                    if name == b"te" and value.lower() == b"trailers":
                         headers = build_and_validate_headers(message["headers"])
                         self.response = {
                             "type": "http.response.start",
@@ -230,7 +234,7 @@ class HTTPStream:
                 and self.state == ASGIHTTPState.TRAILERS
             ):
                 for name, value in self.scope["headers"]:
-                    if name == b"te" and value == b"trailers":
+                    if name == b"te" and value.lower() == b"trailers":
                         headers = build_and_validate_headers(message["headers"])
                         await self.send(Trailers(stream_id=self.stream_id, headers=headers))
                         break
@@ -241,12 +245,13 @@ class HTTPStream:
                 raise UnexpectedMessageError(self.state, message["type"])
 
     async def _send_closed(self) -> None:
-        await self.send(EndBody(stream_id=self.stream_id))
         self.state = ASGIHTTPState.CLOSED
+        await self.send(EndBody(stream_id=self.stream_id))
         await self.config.log.access(self.scope, self.response, time() - self.start_time)
         await self.send(StreamClosed(stream_id=self.stream_id))
 
     async def _send_error_response(self, status_code: int) -> None:
+        self.state = ASGIHTTPState.CLOSED
         await self.send(
             Response(
                 stream_id=self.stream_id,
@@ -255,7 +260,6 @@ class HTTPStream:
             )
         )
         await self.send(EndBody(stream_id=self.stream_id))
-        self.state = ASGIHTTPState.CLOSED
         await self.config.log.access(
             self.scope, {"status": status_code, "headers": []}, time() - self.start_time
         )

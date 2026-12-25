@@ -4,7 +4,6 @@ import asyncio
 import platform
 import signal
 import ssl
-import sys
 from collections.abc import Awaitable, Callable
 from functools import partial
 from multiprocessing.synchronize import Event as EventType
@@ -27,19 +26,6 @@ from ..utils import (
     repr_socket_addr,
     ShutdownError,
 )
-
-try:
-    from asyncio import Runner
-except ImportError:
-    from taskgroup import Runner  # type: ignore
-
-try:
-    from asyncio import TaskGroup
-except ImportError:
-    from taskgroup import TaskGroup  # type: ignore
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
 
 
 def _share_socket(sock: socket) -> socket:
@@ -80,14 +66,65 @@ async def worker_serve(
 
     lifespan_state: LifespanState = {}
     lifespan = Lifespan(app, config, loop, lifespan_state)
+    max_requests = None
+    if config.max_requests is not None:
+        max_requests = config.max_requests + randint(0, config.max_requests_jitter)
+    context = WorkerContext(max_requests)
 
-    lifespan_task = loop.create_task(lifespan.handle_lifespan())
-    await lifespan.wait_for_startup()
-    if lifespan_task.done():
-        exception = lifespan_task.exception()
-        if exception is not None:
-            raise exception
+    async with asyncio.TaskGroup() as lifespan_task_group:
+        lifespan_task = lifespan_task_group.create_task(lifespan.handle_lifespan())
+        await lifespan.wait_for_startup()
 
+        try:
+            async with asyncio.timeout(None) as server_timeout:
+                async with asyncio.TaskGroup() as server_task_group:
+                    servers = await _create_servers(
+                        app=app,
+                        config=config,
+                        context=context,
+                        lifespan_state=lifespan_state,
+                        loop=loop,
+                        sockets=sockets,
+                        task_group=server_task_group,
+                    )
+
+                    try:
+                        async with asyncio.TaskGroup() as task_group:
+                            task_group.create_task(raise_shutdown(shutdown_trigger))
+                            task_group.create_task(raise_shutdown(context.terminate.wait))
+                    except BaseExceptionGroup as error:
+                        _, other_errors = error.split((ShutdownError, KeyboardInterrupt))
+                        if other_errors is not None:
+                            raise other_errors
+                    except (ShutdownError, KeyboardInterrupt):
+                        pass
+                    finally:
+                        await context.terminated.set()
+
+                        for server in servers:
+                            server.close()
+                            server.close_clients()
+
+                        server_timeout.reschedule(loop.time() + config.graceful_timeout)
+
+        except TimeoutError:
+            pass
+        finally:
+            await lifespan.wait_for_shutdown()
+            lifespan_task.cancel()
+            await lifespan_task
+
+
+async def _create_servers(
+    *,
+    app: AppWrapper,
+    config: Config,
+    context: WorkerContext,
+    lifespan_state: LifespanState,
+    loop: asyncio.AbstractEventLoop,
+    sockets: Sockets | None,
+    task_group: asyncio.TaskGroup,
+) -> list[asyncio.Server]:
     if sockets is None:
         sockets = config.create_sockets()
 
@@ -96,17 +133,10 @@ async def worker_serve(
         ssl_context = config.create_ssl_context()
         ssl_handshake_timeout = config.ssl_handshake_timeout
 
-    max_requests = None
-    if config.max_requests is not None:
-        max_requests = config.max_requests + randint(0, config.max_requests_jitter)
-    context = WorkerContext(max_requests)
-    server_tasks: set[asyncio.Task] = set()
-
-    async def _server_callback(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        task = asyncio.current_task(loop)
-        server_tasks.add(task)
-        task.add_done_callback(server_tasks.discard)
-        await TCPServer(app, loop, config, context, lifespan_state, reader, writer)
+    def _server_callback(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task_group.create_task(
+            TCPServer(app, loop, config, context, lifespan_state, reader, writer).run()
+        )
 
     servers = []
     for sock in sockets.secure_sockets:
@@ -142,48 +172,19 @@ async def worker_serve(
         _, protocol = await loop.create_datagram_endpoint(
             lambda: UDPServer(app, loop, config, context, lifespan_state), sock=sock
         )
-        task = loop.create_task(protocol.run())
-        server_tasks.add(task)
-        task.add_done_callback(server_tasks.discard)
+        task_group.create_task(protocol.run())
         bind = repr_socket_addr(sock.family, sock.getsockname())
         await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
 
-    try:
-        async with TaskGroup() as task_group:
-            task_group.create_task(raise_shutdown(shutdown_trigger))
-            task_group.create_task(raise_shutdown(context.terminate.wait))
-    except BaseExceptionGroup as error:
-        _, other_errors = error.split((ShutdownError, KeyboardInterrupt))
-        if other_errors is not None:
-            raise other_errors
-    except (ShutdownError, KeyboardInterrupt):
-        pass
-    finally:
-        await context.terminated.set()
-
-        for server in servers:
-            server.close()
-            await server.wait_closed()
-
-        try:
-            gathered_server_tasks = asyncio.gather(*server_tasks)
-            await asyncio.wait_for(gathered_server_tasks, config.graceful_timeout)
-        except asyncio.TimeoutError:
-            pass
-        finally:
-            # Retrieve the Gathered Tasks Cancelled Exception, to
-            # prevent a warning that this hasn't been done.
-            gathered_server_tasks.exception()
-
-            await lifespan.wait_for_shutdown()
-            lifespan_task.cancel()
-            await lifespan_task
+    return servers
 
 
 def asyncio_worker(
     config: Config, sockets: Sockets | None = None, shutdown_event: EventType | None = None
 ) -> None:
-    app = load_application(config.application_path, config.wsgi_max_body_size)
+    app = load_application(
+        config.application_path, config.wsgi_drop_underscore_headers, config.wsgi_max_body_size
+    )
 
     shutdown_trigger = None
     if shutdown_event is not None:
@@ -207,7 +208,9 @@ def uvloop_worker(
     except ImportError as error:
         raise Exception("uvloop is not installed") from error
 
-    app = load_application(config.application_path, config.wsgi_max_body_size)
+    app = load_application(
+        config.application_path, config.wsgi_drop_underscore_headers, config.wsgi_max_body_size
+    )
 
     shutdown_trigger = None
     if shutdown_event is not None:
@@ -228,8 +231,10 @@ def _run(
     shutdown_trigger: Callable[..., Awaitable[None]] | None = None,
     loop_factory: Callable[[], asyncio.AbstractEventLoop] | None = None,
 ) -> None:
-    with Runner(debug=debug, loop_factory=loop_factory) as runner:
+    with asyncio.Runner(debug=debug, loop_factory=loop_factory) as runner:
         runner.get_loop().set_exception_handler(_exception_handler)
+        # With Python 3.16 use eager_tasks argument to Runner
+        runner.get_loop().set_task_factory(asyncio.eager_task_factory)
         runner.run(main(shutdown_trigger=shutdown_trigger))
 
 

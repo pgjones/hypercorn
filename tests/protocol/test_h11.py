@@ -21,7 +21,7 @@ from hypercorn.typing import ConnectionState, Event as IOEvent
 BASIC_HEADERS = [("Host", "hypercorn"), ("Connection", "close")]
 
 
-@pytest_asyncio.fixture(name="protocol")  # type: ignore[misc]
+@pytest_asyncio.fixture(name="protocol")  # type: ignore[untyped-decorator]
 async def _protocol(monkeypatch: MonkeyPatch) -> H11Protocol:
     MockHTTPStream = Mock()  # noqa: N806
     MockHTTPStream.return_value = AsyncMock(spec=HTTPStream)
@@ -346,6 +346,7 @@ async def test_protocol_handle_h2c_upgrade(protocol: H11Protocol) -> None:
             RawData(
                 data=(
                     b"GET / HTTP/1.1\r\nHost: hypercorn\r\n"
+                    b"connection: Upgrade, HTTP2-Settings\r\n"
                     b"upgrade: h2c\r\nhttp2-settings: abcd\r\n\r\nbbb"
                 )
             )
@@ -369,10 +370,27 @@ async def test_protocol_handle_h2c_upgrade(protocol: H11Protocol) -> None:
         (b":path", b"/"),
         (b":authority", b"hypercorn"),
         (b"host", b"hypercorn"),
+        (b"connection", b"Upgrade, HTTP2-Settings"),
         (b"upgrade", b"h2c"),
         (b"http2-settings", b"abcd"),
     ]
     assert exc_info.value.settings == b"abcd"
+
+
+@pytest.mark.asyncio
+async def test_protocol_does_not_upgrade_without_h2c_settings(protocol: H11Protocol) -> None:
+    await protocol._check_protocol(
+        h11.Request(
+            method=b"GET",
+            target=b"/",
+            headers=[
+                (b"host", b"hypercorn"),
+                (b"connection", b"Upgrade, HTTP2-Settings"),
+                (b"upgrade", b"h2c"),
+            ],
+        )
+    )
+    protocol.send.assert_not_called()  # type: ignore
 
 
 @pytest.mark.asyncio
@@ -413,3 +431,37 @@ async def test_protocol_handle_data_post_close(protocol: H11Protocol) -> None:
     assert protocol.stream is None
     # Key is that this doesn't error
     await protocol.handle(RawData(data=b"abcdefghij"))
+
+
+@pytest.mark.asyncio
+async def test_protocol_early_response(protocol: H11Protocol) -> None:
+    await protocol.handle(
+        RawData(data=b"POST / HTTP/1.1\r\nHost: hypercorn\r\nContent-Length: 4\r\n\r\n")
+    )
+    await protocol.stream_send(
+        Response(stream_id=1, status_code=400, headers=[(b"content-length", b"0")])
+    )
+    await protocol.stream_send(EndBody(stream_id=1))
+    await protocol.stream_send(StreamClosed(stream_id=1))
+    assert protocol.send.call_args_list == [  # type: ignore
+        call(Updated(idle=False)),
+        call(
+            RawData(
+                data=b"HTTP/1.1 400 \r\ncontent-length: 0\r\ndate: Thu, 01 Jan 1970 01:23:20 GMT\r\nserver: hypercorn-h11\r\n\r\n",  # noqa: E501
+                address=None,
+            )
+        ),
+        call(RawData(data=b"", address=None)),
+    ]
+    await protocol.handle(RawData(data=b"body"))
+    assert protocol.send.call_args_list == [  # type: ignore
+        call(Updated(idle=False)),
+        call(
+            RawData(
+                data=b"HTTP/1.1 400 \r\ncontent-length: 0\r\ndate: Thu, 01 Jan 1970 01:23:20 GMT\r\nserver: hypercorn-h11\r\n\r\n",  # noqa: E501
+                address=None,
+            )
+        ),
+        call(RawData(data=b"", address=None)),
+        call(Updated(idle=True)),
+    ]

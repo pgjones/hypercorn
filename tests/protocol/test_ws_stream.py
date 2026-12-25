@@ -28,7 +28,7 @@ from hypercorn.typing import (
     WebsocketResponseStartEvent,
     WebsocketSendEvent,
 )
-from hypercorn.utils import UnexpectedMessageError
+from hypercorn.utils import ClientDisconnectedError, UnexpectedMessageError
 
 
 def test_buffer() -> None:
@@ -107,7 +107,7 @@ def test_buffer_mixed_types(data: list) -> None:
 def test_handshake_validity(
     headers: list[tuple[bytes, bytes]], http_version: str, valid: bool
 ) -> None:
-    handshake = Handshake(headers, http_version)
+    handshake = Handshake(headers, http_version, enable_per_message_deflate=True)
     assert handshake.is_valid() is valid
 
 
@@ -120,6 +120,7 @@ def test_handshake_accept_http1() -> None:
             (b"sec-websocket-key", b"UnQ3lpJAH6j2PslA993iKQ=="),
         ],
         "1.1",
+        enable_per_message_deflate=True,
     )
     status_code, headers, _ = handshake.accept(None, [])
     assert status_code == 101
@@ -131,7 +132,7 @@ def test_handshake_accept_http1() -> None:
 
 
 def test_handshake_accept_http2() -> None:
-    handshake = Handshake([(b"sec-websocket-version", b"13")], "2")
+    handshake = Handshake([(b"sec-websocket-version", b"13")], "2", enable_per_message_deflate=True)
     status_code, headers, _ = handshake.accept(None, [])
     assert status_code == 200
     assert headers == []
@@ -146,6 +147,7 @@ def test_handshake_accept_additional_headers() -> None:
             (b"sec-websocket-key", b"UnQ3lpJAH6j2PslA993iKQ=="),
         ],
         "1.1",
+        enable_per_message_deflate=True,
     )
     status_code, headers, _ = handshake.accept(None, [(b"additional", b"header")])
     assert status_code == 101
@@ -157,7 +159,7 @@ def test_handshake_accept_additional_headers() -> None:
     ]
 
 
-@pytest_asyncio.fixture(name="stream")  # type: ignore[misc]
+@pytest_asyncio.fixture(name="stream")  # type: ignore[untyped-decorator]
 async def _stream() -> WSStream:
     stream = WSStream(
         AsyncMock(), Config(), WorkerContext(None), AsyncMock(), False, None, None, AsyncMock(), 1
@@ -184,7 +186,7 @@ async def test_handle_request(stream: WSStream) -> None:
     scope = stream.task_group.spawn_app.call_args[0][2]  # type: ignore
     assert scope == {
         "type": "websocket",
-        "asgi": {"spec_version": "2.3", "version": "3.0"},
+        "asgi": {"spec_version": "2.4", "version": "3.0"},
         "scheme": "ws",
         "http_version": "2",
         "path": "/",
@@ -335,6 +337,7 @@ async def test_send_reject(stream: WSStream) -> None:
         call(Response(stream_id=1, headers=[], status_code=200)),
         call(Body(stream_id=1, data=b"Body")),
         call(EndBody(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
     ]
     stream.config._log.access.assert_called()
 
@@ -438,6 +441,7 @@ async def test_send_connection(stream: WSStream) -> None:
         call(Data(stream_id=1, data=b"\x81\x05hello")),
         call(Data(stream_id=1, data=b"\x88\x02\x03\xe8")),
         call(EndData(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
     ]
 
 
@@ -545,7 +549,7 @@ async def test_closure(stream: WSStream) -> None:
 
 
 @pytest.mark.asyncio
-async def test_closed_app_send_noop(stream: WSStream) -> None:
+async def test_closed_app_send_raises(stream: WSStream) -> None:
     stream.closed = True
-    await stream.app_send(cast(WebsocketAcceptEvent, {"type": "websocket.accept"}))
-    stream.send.assert_not_called()  # type: ignore
+    with pytest.raises(ClientDisconnectedError):
+        await stream.app_send(cast(WebsocketAcceptEvent, {"type": "websocket.accept"}))

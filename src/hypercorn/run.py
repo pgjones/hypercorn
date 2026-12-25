@@ -48,7 +48,11 @@ def run(config: Config) -> int:
         if config.use_reloader:
             # Load the application so that the correct paths are checked for
             # changes, but only when the reloader is being used.
-            load_application(config.application_path, config.wsgi_max_body_size)
+            load_application(
+                config.application_path,
+                config.wsgi_drop_underscore_headers,
+                config.wsgi_max_body_size,
+            )
 
         ctx = get_context("spawn")
 
@@ -101,9 +105,12 @@ def run(config: Config) -> int:
                 active = False
 
         for process in processes:
+            process.join(timeout=config.graceful_timeout)
+
+        for process in processes:
             process.terminate()
 
-        exitcode = _join_exited(processes) if exitcode != 0 else exitcode
+        exitcode = _join_exited(processes) if exitcode == 0 else exitcode
 
         for sock in sockets.secure_sockets:
             sock.close()

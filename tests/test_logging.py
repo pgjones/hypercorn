@@ -110,6 +110,13 @@ def test_access_log_environ_atoms(http_scope: HTTPScope, response: ResponseSumma
     assert atoms["{random}e"] == "Environ"
 
 
+def test_access_log_scope_atoms(http_scope: HTTPScope, response: ResponseSummary) -> None:
+    scope = http_scope.copy()
+    scope["custom"] = "custom"  # type: ignore[typeddict-unknown-key]
+    atoms = AccessLogAtoms(scope, response, 0)
+    assert atoms["{custom}s"] == "custom"
+
+
 def test_nonstandard_status_code(http_scope: HTTPScope) -> None:
     atoms = AccessLogAtoms(http_scope, {"status": 441, "headers": []}, 0)
     assert atoms["st"] == "<???441???>"

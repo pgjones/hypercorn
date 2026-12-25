@@ -253,22 +253,19 @@ class H2Protocol:
                     await self._create_stream(event)
                     await self.send(Updated(idle=False))
 
-                if self.keep_alive_requests > self.config.keep_alive_max_requests:
+                if self.keep_alive_requests >= self.config.keep_alive_max_requests:
                     self.connection.close_connection()
             elif isinstance(event, h2.events.DataReceived):
-                await self.streams[event.stream_id].handle(
-                    Body(stream_id=event.stream_id, data=event.data)
-                )
+                if event.stream_id in self.streams:  # Not present if response already sent
+                    await self.streams[event.stream_id].handle(
+                        Body(stream_id=event.stream_id, data=event.data)
+                    )
                 self.connection.acknowledge_received_data(
                     event.flow_controlled_length, event.stream_id
                 )
             elif isinstance(event, h2.events.StreamEnded):
-                try:
+                if event.stream_id in self.streams:  # Not present if response already sent
                     await self.streams[event.stream_id].handle(EndBody(stream_id=event.stream_id))
-                except KeyError:
-                    # Response sent before full request received,
-                    # nothing to do already closed.
-                    pass
             elif isinstance(event, h2.events.StreamReset):
                 await self._close_stream(event.stream_id)
                 await self._window_updated(event.stream_id)
@@ -317,13 +314,21 @@ class H2Protocol:
         await self.has_data.set()
 
     async def _create_stream(self, request: h2.events.RequestReceived) -> None:
+        raw_path: bytes | None = None
+        protocol: bytes | None = None
         for name, value in request.headers:
             if name == b":method":
-                method = value.decode("ascii").upper()
+                method = value.upper()
             elif name == b":path":
                 raw_path = value
+            elif name == b":protocol":
+                protocol = value
 
-        if method == "CONNECT":
+        if method == b"CONNECT" and (raw_path is None or protocol != b"websocket"):
+            # Must be ordinary connect or non-websocket
+            self.connection.reset_stream(request.stream_id)
+            return
+        elif method == b"CONNECT":
             self.streams[request.stream_id] = WSStream(
                 self.app,
                 self.config,
@@ -361,7 +366,7 @@ class H2Protocol:
                 stream_id=request.stream_id,
                 headers=filter_pseudo_headers(request.headers),
                 http_version="2",
-                method=method,
+                method=method.decode("latin-1"),
                 raw_path=raw_path,
                 state=self.connection_state,
             )

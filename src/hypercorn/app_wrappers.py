@@ -4,6 +4,7 @@ import sys
 from collections.abc import Callable
 from functools import partial
 from io import BytesIO
+from types import TracebackType
 
 from .typing import (
     ASGIFramework,
@@ -35,8 +36,15 @@ class ASGIWrapper:
 
 
 class WSGIWrapper:
-    def __init__(self, app: WSGIFramework, max_body_size: int) -> None:
+    def __init__(
+        self,
+        app: WSGIFramework,
+        *,
+        drop_underscore_headers: bool,
+        max_body_size: int,
+    ) -> None:
         self.app = app
+        self.drop_underscore_headers = drop_underscore_headers
         self.max_body_size = max_body_size
 
     async def __call__(
@@ -76,7 +84,7 @@ class WSGIWrapper:
                 break
 
         try:
-            environ = _build_environ(scope, bytes(body))
+            environ = _build_environ(scope, bytes(body), self.drop_underscore_headers)
         except InvalidPathError:
             await send({"type": "http.response.start", "status": 404, "headers": []})
         else:
@@ -84,16 +92,31 @@ class WSGIWrapper:
         await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     def run_app(self, environ: dict, send: Callable) -> None:
-        headers: list[tuple[bytes, bytes]]
+        headers: list[tuple[bytes, bytes]] = []
         response_started = False
+        headers_sent = False
         status_code: int | None = None
 
         def start_response(
             status: str,
             response_headers: list[tuple[str, str]],
-            exc_info: Exception | None = None,
+            exc_info: tuple[type[BaseException], BaseException, TracebackType] | None = None,
         ) -> None:
             nonlocal headers, response_started, status_code
+
+            if response_started and exc_info is None:
+                raise RuntimeError(
+                    "start_response cannot be called again without the exc_info parameter"
+                )
+            elif exc_info is not None:
+                try:
+                    if headers_sent:
+                        # The headers have already been sent and we can no longer change
+                        # the status_code and headers. reraise this exception in accordance
+                        # with the WSGI specification.
+                        raise exc_info[1].with_traceback(exc_info[2])
+                finally:
+                    exc_info = None  # Delete reference to exc_info to avoid circular references
 
             raw, _ = status.split(" ", 1)
             status_code = int(raw)
@@ -106,22 +129,41 @@ class WSGIWrapper:
         response_body = self.app(environ, start_response)
 
         try:
-            first_chunk = True
             for output in response_body:
-                if first_chunk:
+                # Per the WSGI specification in PEP-3333, the start_response callable
+                # must not actually transmit the response headers. Instead, it must
+                # store them for the server to transmit only after the first iteration
+                # of the application return value that yields a non-empty bytestring.
+                #
+                # We therefore delay sending the http.response.start event until after
+                # we receive a non-empty byte string from the application return value.
+                if output and not headers_sent:
                     if not response_started:
                         raise RuntimeError("WSGI app did not call start_response")
 
+                    # Send the http.response.start event with the status and headers, flagging
+                    # that this was completed so they aren't sent twice.
                     send({"type": "http.response.start", "status": status_code, "headers": headers})
-                    first_chunk = False
+                    headers_sent = True
 
                 send({"type": "http.response.body", "body": output, "more_body": True})
+
+            # If we still haven't sent the headers by this point, then we received no
+            # non-empty byte strings from the application return value. This can happen when
+            # handling certain HTTP methods that don't include a response body like HEAD.
+            # In those cases we still need to send the http.response.start event with the
+            # status code and headers, but we need to ensure they haven't been sent previously.
+            if not headers_sent:
+                if not response_started:
+                    raise RuntimeError("WSGI app did not call start_response")
+
+                send({"type": "http.response.start", "status": status_code, "headers": headers})
         finally:
             if hasattr(response_body, "close"):
                 response_body.close()
 
 
-def _build_environ(scope: HTTPScope, body: bytes) -> dict:
+def _build_environ(scope: HTTPScope, body: bytes, drop_underscore_headers: bool) -> dict:
     server = scope.get("server") or ("localhost", 80)
     path = scope["path"]
     script_name = scope.get("root_path", "")
@@ -153,7 +195,9 @@ def _build_environ(scope: HTTPScope, body: bytes) -> dict:
 
     for raw_name, raw_value in scope.get("headers", []):
         name = raw_name.decode("latin1")
-        if name == "content-length":
+        if "_" in name and drop_underscore_headers:
+            continue
+        elif name == "content-length":
             corrected_name = "CONTENT_LENGTH"
         elif name == "content-type":
             corrected_name = "CONTENT_TYPE"

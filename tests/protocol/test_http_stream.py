@@ -29,7 +29,7 @@ from hypercorn.typing import (
 from hypercorn.utils import UnexpectedMessageError
 
 
-@pytest_asyncio.fixture(name="stream")  # type: ignore[misc]
+@pytest_asyncio.fixture(name="stream")  # type: ignore[untyped-decorator]
 async def _stream() -> HTTPStream:
     stream = HTTPStream(
         AsyncMock(), Config(), WorkerContext(None), AsyncMock(), False, None, None, AsyncMock(), 1
@@ -57,7 +57,7 @@ async def test_handle_request_http_1(stream: HTTPStream, http_version: str) -> N
     assert scope == {
         "type": "http",
         "http_version": http_version,
-        "asgi": {"spec_version": "2.1", "version": "3.0"},
+        "asgi": {"spec_version": "2.4", "version": "3.0"},
         "method": "GET",
         "scheme": "http",
         "path": "/",
@@ -89,7 +89,7 @@ async def test_handle_request_http_2(stream: HTTPStream) -> None:
     assert scope == {
         "type": "http",
         "http_version": "2",
-        "asgi": {"spec_version": "2.1", "version": "3.0"},
+        "asgi": {"spec_version": "2.4", "version": "3.0"},
         "method": "GET",
         "scheme": "http",
         "path": "/",
@@ -105,6 +105,26 @@ async def test_handle_request_http_2(stream: HTTPStream) -> None:
             "http.response.push": {},
         },
         "state": ConnectionState({}),
+    }
+
+
+@pytest.mark.asyncio
+async def test_handle_request_http_3(stream: HTTPStream) -> None:
+    await stream.handle(
+        Request(
+            stream_id=0,
+            http_version="3",
+            headers=[],
+            raw_path=b"/?a=b",
+            method="GET",
+            state=ConnectionState({}),
+        )
+    )
+    stream.task_group.spawn_app.assert_called()  # type: ignore
+    scope = stream.task_group.spawn_app.call_args[0][2]  # type: ignore
+    assert scope["extensions"] == {
+        "http.response.trailers": {},
+        "http.response.early_hint": {},
     }
 
 
@@ -239,12 +259,13 @@ async def test_send_early_hint(stream: HTTPStream, http_scope: HTTPScope) -> Non
 
 
 @pytest.mark.asyncio
-async def test_send_trailers(stream: HTTPStream) -> None:
+@pytest.mark.parametrize("te", [b"trailers", b"Trailers"])
+async def test_send_trailers(stream: HTTPStream, te: bytes) -> None:
     await stream.handle(
         Request(
             stream_id=1,
             http_version="2",
-            headers=[(b"te", b"trailers")],
+            headers=[(b"accept", b"*/*"), (b"te", te)],
             raw_path=b"/?a=b",
             method="GET",
             state=ConnectionState({}),
@@ -264,6 +285,27 @@ async def test_send_trailers(stream: HTTPStream) -> None:
         call(Response(stream_id=1, headers=[], status_code=200)),
         call(Body(stream_id=1, data=b"Body")),
         call(Trailers(stream_id=1, headers=[(b"X", b"V")])),
+        call(EndBody(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_send_trailers_only(stream: HTTPStream) -> None:
+    await stream.handle(
+        Request(
+            stream_id=1,
+            http_version="2",
+            headers=[(b"content-type", b"application/grpc"), (b"te", b"Trailers")],
+            raw_path=b"/",
+            method="POST",
+            state=ConnectionState({}),
+        )
+    )
+    headers = [(b"grpc-status", b"0")]
+    await stream.app_send({"type": "http.response.trailers", "headers": headers})
+    assert stream.send.call_args_list == [  # type: ignore
+        call(Response(stream_id=1, headers=headers, status_code=200)),
         call(EndBody(stream_id=1)),
         call(StreamClosed(stream_id=1)),
     ]

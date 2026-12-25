@@ -27,6 +27,10 @@ class NoAppError(Exception):
     pass
 
 
+class ClientDisconnectedError(OSError):
+    pass
+
+
 class LifespanTimeoutError(Exception):
     def __init__(self, stage: str) -> None:
         super().__init__(
@@ -78,7 +82,9 @@ def filter_pseudo_headers(headers: list[tuple[bytes, bytes]]) -> list[tuple[byte
     return filtered_headers
 
 
-def load_application(path: str, wsgi_max_body_size: int) -> AppWrapper:
+def load_application(
+    path: str, wsgi_drop_underscore_headers: bool, wsgi_max_body_size: int
+) -> AppWrapper:
     mode: Literal["asgi", "wsgi"] | None = None
     if ":" not in path:
         module_name, app_name = path, "app"
@@ -107,18 +113,31 @@ def load_application(path: str, wsgi_max_body_size: int) -> AppWrapper:
     except NameError:
         raise NoAppError(f"Cannot load application from '{path}', application not found.")
     else:
-        return wrap_app(app, wsgi_max_body_size, mode)
+        return wrap_app(
+            app,
+            mode=mode,
+            wsgi_drop_underscore_headers=wsgi_drop_underscore_headers,
+            wsgi_max_body_size=wsgi_max_body_size,
+        )
 
 
 def wrap_app(
-    app: Framework, wsgi_max_body_size: int, mode: Literal["asgi", "wsgi"] | None
+    app: Framework,
+    *,
+    mode: Literal["asgi", "wsgi"] | None,
+    wsgi_drop_underscore_headers: bool,
+    wsgi_max_body_size: int,
 ) -> AppWrapper:
     if mode is None:
         mode = "asgi" if is_asgi(app) else "wsgi"
     if mode == "asgi":
         return ASGIWrapper(cast(ASGIFramework, app))
     else:
-        return WSGIWrapper(cast(WSGIFramework, app), wsgi_max_body_size)
+        return WSGIWrapper(
+            cast(WSGIFramework, app),
+            drop_underscore_headers=wsgi_drop_underscore_headers,
+            max_body_size=wsgi_max_body_size,
+        )
 
 
 def files_to_watch() -> dict[Path, float]:
@@ -195,7 +214,7 @@ def valid_server_name(config: Config, request: Request) -> bool:
     host = ""
     for name, value in request.headers:
         if name.lower() == b"host":
-            host = value.decode()
+            host = value.decode("latin-1")
             break
     return host in config.server_names
 
@@ -206,3 +225,24 @@ def is_asgi(app: Any) -> bool:
     elif hasattr(app, "__call__"):
         return inspect.iscoroutinefunction(app.__call__)
     return False
+
+
+def split_list_header(header: bytes) -> list[bytes]:
+    parts = []
+    current = bytearray()
+    in_quotes = False
+
+    for char in header:
+        if char == ord('"'):
+            in_quotes = not in_quotes
+        elif char == ord(",") and not in_quotes:
+            parts.append(current)
+            current = bytearray()
+        else:
+            current.append(char)
+
+    if in_quotes:
+        return []
+
+    parts.append(current)
+    return [bytes(part).strip(b" \t") for part in parts]

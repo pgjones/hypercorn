@@ -25,6 +25,7 @@ specified to close on response.
      HTTPStream->>H11/H2: Body
      H11/H2->>TCPServer: RawData
      HTTPStream->>H11/H2: EndBody
+     HTTPStream->>H11/H2: StreamClosed
      H11/H2->>TCPServer: RawData
      H11/H2->>HTTPStream: StreamClosed
      HTTPStream->>App: http.disconnect
