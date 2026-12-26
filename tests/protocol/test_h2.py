@@ -5,11 +5,12 @@ from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 from h2.connection import H2Connection
-from h2.events import ConnectionTerminated
+from h2.events import ConnectionTerminated, StreamReset
 
 from hypercorn.asyncio.worker_context import EventWrapper, WorkerContext
 from hypercorn.config import Config
 from hypercorn.events import Closed, RawData
+from hypercorn.protocol.events import EndBody, Response, StreamClosed
 from hypercorn.protocol.h2 import BUFFER_HIGH_WATER, BufferCompleteError, H2Protocol, StreamBuffer
 from hypercorn.typing import ConnectionState
 
@@ -90,6 +91,32 @@ async def test_protocol_handle_protocol_error() -> None:
 
 
 @pytest.mark.asyncio
+async def test_protocol_handle_ordinary_connect() -> None:
+    protocol = H2Protocol(
+        Mock(),
+        Config(),
+        WorkerContext(None),
+        AsyncMock(),
+        ConnectionState({}),
+        False,
+        None,
+        None,
+        AsyncMock(),
+    )
+    client = H2Connection()
+    client.initiate_connection()
+    headers = [
+        (":method", "CONNECT"),
+        (":authority", "hypercorn"),
+    ]
+    client.send_headers(1, headers, end_stream=True)
+    await protocol.handle(RawData(data=client.data_to_send()))
+    protocol.send.assert_awaited()  # type: ignore
+    events = client.receive_data(protocol.send.call_args_list[1].args[0].data)  # type: ignore
+    assert isinstance(events[1], StreamReset)
+
+
+@pytest.mark.asyncio
 async def test_protocol_keep_alive_max_requests() -> None:
     protocol = H2Protocol(
         Mock(),
@@ -116,3 +143,42 @@ async def test_protocol_keep_alive_max_requests() -> None:
     protocol.send.assert_awaited()  # type: ignore
     events = client.receive_data(protocol.send.call_args_list[1].args[0].data)  # type: ignore
     assert isinstance(events[-1], ConnectionTerminated)
+
+
+@pytest.mark.asyncio
+async def test_protocol_early_response() -> None:
+    async with asyncio.TaskGroup() as task_group:
+        protocol = H2Protocol(
+            Mock(),
+            Config(),
+            WorkerContext(None),
+            AsyncMock(),
+            ConnectionState({}),
+            False,
+            None,
+            None,
+            AsyncMock(),
+        )
+        send_task = task_group.create_task(protocol.send_task())
+        client = H2Connection()
+        client.initiate_connection()
+        stream_id = client.get_next_available_stream_id()
+        headers = [
+            (":method", "POST"),
+            (":path", "/"),
+            (":authority", "hypercorn"),
+            (":scheme", "https"),
+            ("content-length", "5"),
+        ]
+        client.send_headers(stream_id, headers)
+        await protocol.handle(RawData(data=client.data_to_send()))
+        await protocol.stream_send(
+            Response(stream_id=stream_id, status_code=400, headers=[(b"content-length", b"0")])
+        )
+        await protocol.stream_send(EndBody(stream_id=stream_id))
+        await protocol.stream_send(StreamClosed(stream_id=stream_id))
+        client.send_data(stream_id, b"Hello", end_stream=True)
+        protocol.send.assert_awaited()  # type: ignore
+        await protocol.handle(RawData(data=client.data_to_send()))
+        protocol.send.assert_awaited()  # type: ignore
+        send_task.cancel()

@@ -3,17 +3,12 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterable
 from multiprocessing.synchronize import Event as EventType
 from types import TracebackType
-from typing import Any, Literal, NewType, Optional, Protocol, TypedDict
+from typing import Any, Literal, NewType, NotRequired, Optional, Protocol, TypedDict
 
 import h2.events
 import h11
 
 from .config import Config, Sockets
-
-try:
-    from typing import NotRequired
-except ImportError:
-    from typing_extensions import NotRequired
 
 H11SendableEvent = h11.Data | h11.EndOfMessage | h11.InformationalResponse | h11.Response
 

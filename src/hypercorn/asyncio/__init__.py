@@ -43,5 +43,12 @@ async def serve(
         warnings.warn("The config `workers` has no affect when using serve", Warning)
 
     await worker_serve(
-        wrap_app(app, config.wsgi_max_body_size, mode), config, shutdown_trigger=shutdown_trigger
+        wrap_app(
+            app,
+            mode=mode,
+            wsgi_drop_underscore_headers=config.wsgi_drop_underscore_headers,
+            wsgi_max_body_size=config.wsgi_max_body_size,
+        ),
+        config,
+        shutdown_trigger=shutdown_trigger,
     )

@@ -21,6 +21,11 @@ will serve on 443 over HTTPS and 80 over HTTP.
     ensure that only redirects are served over HTTP. Hypercorn will
     not and cannot ensure this for you.
 
+.. warning::
+
+    Care must be taken to configure the valid server_names if using with
+    Hypercorn. If you aren't using Hypercorn be sure to set the ``host``
+    argument.
 
 Middleware
 ----------

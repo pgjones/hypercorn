@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Literal
 
 from ..typing import ASGIFramework, Scope
+from ..utils import split_list_header
 
 
 class ProxyFixMiddleware:
@@ -69,10 +70,10 @@ def _get_trusted_value(
     if trusted_hops == 0:
         return None
 
-    values = []
+    values: list[str] = []
     for header_name, header_value in headers:
         if header_name.lower() == name:
-            values.extend([value.decode("latin1").strip() for value in header_value.split(b",")])
+            values.extend((value.decode("latin1") for value in split_list_header(header_value)))
 
     if len(values) >= trusted_hops:
         return values[-trusted_hops]
