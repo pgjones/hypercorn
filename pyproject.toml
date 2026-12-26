@@ -24,7 +24,7 @@ license = {text = "MIT"}
 readme = "README.rst"
 repository = "https://github.com/pgjones/hypercorn/"
 dependencies = [
-    "h11",
+    "h11 >= 0.16.0",
     "h2 >= 4.3.0",
     "priority",
     "wsproto >= 0.14.0"
