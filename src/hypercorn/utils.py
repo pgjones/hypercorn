@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import inspect
+import ipaddress
 import os
+import re
 import socket
 import sys
 from collections.abc import Awaitable, Callable, Iterable
@@ -196,7 +198,19 @@ def parse_socket_addr(family: int, address: tuple) -> tuple[str, int] | None:
         return None
 
 
-def repr_socket_addr(family: int, address: tuple) -> str:
+def repr_socket_addr(family: int, address: tuple, bind: str | None = None) -> str:
+    # Prefer a hostname from the configured bind (e.g. "example.com:8443")
+    # over the resolved IP in the socket address, so that a logged
+    # "Running on https://..." URL matches the certificate's hostname
+    # rather than failing verification against the raw IP. The port
+    # always comes from the socket itself, so an ephemeral (0) bind
+    # port is reported correctly. IP binds (including the 0.0.0.0 and
+    # :: wildcards), unix sockets, fd:// binds, and anything that is
+    # not a plain hostname fall back to the socket address.
+    if bind is not None and family in {socket.AF_INET, socket.AF_INET6}:
+        host = _bind_hostname(bind)
+        if host is not None:
+            return f"{host}:{address[1]}"
     if family == socket.AF_INET:
         return f"{address[0]}:{address[1]}"
     elif family == socket.AF_INET6:
@@ -205,6 +219,40 @@ def repr_socket_addr(family: int, address: tuple) -> str:
         return f"unix:{address}"
     else:
         return f"{address}"
+
+
+def _bind_hostname(bind: str) -> str | None:
+    if bind.startswith(("unix:", "fd://")):
+        return None
+    if bind.startswith("["):
+        # Bracketed IPv6 literal, e.g. "[::1]:8000"; never a hostname.
+        return None
+    elif bind.count(":") == 1:
+        host = bind.rsplit(":", 1)[0]
+    elif ":" in bind:
+        # Bare IPv6 literal without a port; never a hostname.
+        return None
+    else:
+        host = bind
+    host = host.strip()
+    if not host or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", host) is None:
+        return None
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    else:
+        return None
+
+
+def binds_for_sockets(binds: list[str], sockets: list) -> list[str | None]:
+    # Sockets are created in bind order, so pair them positionally, but
+    # only when the counts match. Externally supplied sockets whose
+    # count differs from the configured binds cannot be paired safely,
+    # so report no bind for them and fall back to the socket address.
+    if len(binds) == len(sockets):
+        return list(binds)
+    return [None] * len(sockets)
 
 
 def valid_server_name(config: Config, request: Request) -> bool:

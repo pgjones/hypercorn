@@ -20,6 +20,7 @@ from .worker_context import WorkerContext
 from ..config import Config, Sockets
 from ..typing import AppWrapper, LifespanState
 from ..utils import (
+    binds_for_sockets,
     check_multiprocess_shutdown_event,
     load_application,
     raise_shutdown,
@@ -139,7 +140,11 @@ async def _create_servers(
         )
 
     servers = []
-    for sock in sockets.secure_sockets:
+    for sock, bind in zip(
+        sockets.secure_sockets,
+        binds_for_sockets(config.bind, sockets.secure_sockets),
+        strict=True,
+    ):
         if config.workers > 1 and platform.system() == "Windows":
             sock = _share_socket(sock)
 
@@ -152,20 +157,29 @@ async def _create_servers(
                 ssl_handshake_timeout=ssl_handshake_timeout,
             )
         )
-        bind = repr_socket_addr(sock.family, sock.getsockname())
-        await config.log.info(f"Running on https://{bind} (CTRL + C to quit)")
+        addr = repr_socket_addr(sock.family, sock.getsockname(), bind)
+        await config.log.info(f"Running on https://{addr} (CTRL + C to quit)")
 
-    for sock in sockets.insecure_sockets:
+    insecure_binds = config.insecure_bind if config.ssl_enabled else config.bind
+    for sock, bind in zip(
+        sockets.insecure_sockets,
+        binds_for_sockets(insecure_binds, sockets.insecure_sockets),
+        strict=True,
+    ):
         if config.workers > 1 and platform.system() == "Windows":
             sock = _share_socket(sock)
 
         servers.append(
             await asyncio.start_server(_server_callback, backlog=config.backlog, sock=sock)
         )
-        bind = repr_socket_addr(sock.family, sock.getsockname())
-        await config.log.info(f"Running on http://{bind} (CTRL + C to quit)")
+        addr = repr_socket_addr(sock.family, sock.getsockname(), bind)
+        await config.log.info(f"Running on http://{addr} (CTRL + C to quit)")
 
-    for sock in sockets.quic_sockets:
+    for sock, bind in zip(
+        sockets.quic_sockets,
+        binds_for_sockets(config.quic_bind, sockets.quic_sockets),
+        strict=True,
+    ):
         if config.workers > 1 and platform.system() == "Windows":
             sock = _share_socket(sock)
 
@@ -173,8 +187,8 @@ async def _create_servers(
             lambda: UDPServer(app, loop, config, context, lifespan_state), sock=sock
         )
         task_group.create_task(protocol.run())
-        bind = repr_socket_addr(sock.family, sock.getsockname())
-        await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
+        addr = repr_socket_addr(sock.family, sock.getsockname(), bind)
+        await config.log.info(f"Running on https://{addr}  (QUIC) (CTRL + C to quit)")
 
     return servers
 
