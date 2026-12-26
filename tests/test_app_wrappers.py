@@ -184,6 +184,8 @@ def test_build_environ_encoding() -> None:
     environ = _build_environ(scope, b"", True)
     assert environ["SCRIPT_NAME"] == "/中".encode().decode("latin-1")
     assert environ["PATH_INFO"] == "/文".encode().decode("latin-1")
+    # PEP 3333 requires SERVER_PORT to be a string.
+    assert environ["SERVER_PORT"] == "80"
 
 
 def test_build_environ_root_path() -> None:
