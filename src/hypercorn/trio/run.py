@@ -110,7 +110,8 @@ async def _create_listeners(
 
     listeners: list[trio.SSLListener[trio.SocketStream] | trio.SocketListener] = []
     binds = []
-    for sock, bind_host in zip(sockets.secure_sockets,
+    for sock, bind_host in zip(
+        sockets.secure_sockets,
         binds_for_sockets(config.bind, sockets.secure_sockets),
         strict=True,
     ):
@@ -126,22 +127,24 @@ async def _create_listeners(
             await config.log.info(f"Running on https://{bind} (CTRL + C to quit)")
         
     insecure_binds = config.insecure_bind if config.ssl_enabled else config.bind
-    for sock, bind_host in zip(sockets.insecure_sockets,
-            binds_for_sockets(insecure_binds, sockets.insecure_sockets),
-            strict=True,
-        ):
+    for sock, bind_host in zip(
+        sockets.insecure_sockets,
+        binds_for_sockets(insecure_binds, sockets.insecure_sockets),
+        strict=True,  
+    ):
         listeners.append(trio.SocketListener(trio.socket.from_stdlib_socket(sock)))
         bind = repr_socket_addr(sock.family, sock.getsockname(), bind_host)
-        binds.append(f"http://{bind}")
-        await config.log.info(f"Running on http://{bind} (CTRL + C to quit)")
-
-for sock, bind_host in zip(sockets.quic_sockets,
+            binds.append(f"http://{bind}")
+            await config.log.info(f"Running on http://{bind} (CTRL + C to quit)")
+    
+for sock, bind_host in zip(
+    sockets.quic_sockets,
     binds_for_sockets(config.quic_bind, sockets.quic_sockets),
     strict=True,
     ):
     await nursery.start(UDPServer(app, config, context, lifespan_state, sock).run)
-        bind = repr_socket_addr(sock.family, sock.getsockname(), bind_host)
-        await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
+    bind = repr_socket_addr(sock.family, sock.getsockname(), bind_host)
+    await config.log.info(f"Running on https://{bind} (QUIC) (CTRL + C to quit)")
 
     task_status.started(binds)
     return listeners
