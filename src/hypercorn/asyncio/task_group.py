@@ -29,12 +29,11 @@ async def _handle(
     except BaseExceptionGroup as error:
         _, other_errors = error.split(asyncio.CancelledError)
         if other_errors is not None:
-            await config.log.exception("Error in ASGI Framework")
-            await send(None)
+            await config.log.exception("An error has occurred within the ASGI Framework")
         else:
             raise
     except Exception:
-        await config.log.exception("Error in ASGI Framework")
+        await config.log.exception("An error has occurred within the ASGI Framework")
     finally:
         await send(None)
 

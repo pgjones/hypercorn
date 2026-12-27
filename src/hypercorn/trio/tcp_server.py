@@ -76,6 +76,16 @@ class TCPServer:
                 await self._read_data()
         except OSError:
             pass
+        except BaseExceptionGroup as error:
+            _, other_errors = error.split(trio.Cancelled)
+            if other_errors is not None:
+                await self.config.log.exception(
+                    "An error has occurred within Hypercorn. Please report this bug"
+                )
+        except Exception:
+            await self.config.log.exception(
+                "An error has occurred within Hypercorn. Please report this bug"
+            )
         finally:
             await self._close()
 
