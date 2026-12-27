@@ -23,6 +23,11 @@ raise an exception. This exception is caught and a Closed event is
 sent to the protocol. The protocol should then send each stream a
 StreamClosed event and delete the stream.
 
+When a WebSocket client initiates a close handshake, Hypercorn reports
+the client's close code in the ASGI ``websocket.disconnect`` message.
+An unexpected loss of the connection without a close frame still
+reports code 1006.
+
 Server disconnection
 --------------------
 

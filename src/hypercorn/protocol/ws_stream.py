@@ -194,6 +194,7 @@ class WSStream:
         self.app_put: Callable | None = None
         self.buffer = WebsocketBuffer(config.websocket_max_message_size)
         self.client = client
+        self.client_close_code: int | None = None
         self.closed = False
         self.config = config
         self.context = context
@@ -263,7 +264,9 @@ class WSStream:
         elif isinstance(event, StreamClosed):
             self.closed = True
             if self.app_put is not None:
-                if self.state in {ASGIWebsocketState.HTTPCLOSED, ASGIWebsocketState.CLOSED}:
+                if self.client_close_code is not None:
+                    code = self.client_close_code
+                elif self.state in {ASGIWebsocketState.HTTPCLOSED, ASGIWebsocketState.CLOSED}:
                     code = CloseReason.NORMAL_CLOSURE.value
                 else:
                     code = CloseReason.ABNORMAL_CLOSURE.value
@@ -344,6 +347,7 @@ class WSStream:
                 await self._send_wsproto_event(event.response())
             elif isinstance(event, CloseConnection):
                 if self.connection.state == ConnectionState.REMOTE_CLOSING:
+                    self.client_close_code = event.code
                     await self._send_wsproto_event(event.response())
                 await self.send(StreamClosed(stream_id=self.stream_id))
 
