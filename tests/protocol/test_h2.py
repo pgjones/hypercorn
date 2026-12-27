@@ -87,7 +87,7 @@ async def test_protocol_handle_protocol_error() -> None:
     )
     await protocol.handle(RawData(data=b"broken nonsense\r\n\r\n"))
     protocol.send.assert_awaited()  # type: ignore
-    assert protocol.send.call_args_list == [call(Closed())]  # type: ignore
+    assert call(Closed()) in protocol.send.call_args_list  # type: ignore
 
 
 @pytest.mark.asyncio

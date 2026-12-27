@@ -112,45 +112,47 @@ class H11Protocol:
         pass
 
     async def handle(self, event: Event) -> None:
-        if isinstance(event, RawData):
-            self.connection.receive_data(event.data)
-            await self._handle_events()
-        elif isinstance(event, Closed):
-            if self.stream is not None:
-                await self._close_stream()
+        match event:
+            case RawData():
+                self.connection.receive_data(event.data)
+                await self._handle_events()
+            case Closed():
+                if self.stream is not None:
+                    await self._close_stream()
 
     async def stream_send(self, event: StreamEvent) -> None:
-        if isinstance(event, Response):
-            if event.status_code >= 200:
-                headers = list(chain(event.headers, self.config.response_headers("h11")))
-                if self.keep_alive_requests >= self.config.keep_alive_max_requests:
-                    headers.append((b"connection", b"close"))
-                await self._send_h11_event(
-                    h11.Response(
-                        headers=headers,
-                        status_code=event.status_code,
+        match event:
+            case Body():
+                await self._send_h11_event(h11.Data(data=event.data))
+            case Data():
+                await self.send(RawData(data=event.data))
+            case EndBody():
+                await self._send_h11_event(h11.EndOfMessage())
+            case EndData():
+                pass
+            case InformationalResponse():
+                pass  # Ignore for HTTP/1
+            case Response():
+                if event.status_code >= 200:
+                    headers = list(chain(event.headers, self.config.response_headers("h11")))
+                    if self.keep_alive_requests >= self.config.keep_alive_max_requests:
+                        headers.append((b"connection", b"close"))
+                    await self._send_h11_event(
+                        h11.Response(
+                            headers=headers,
+                            status_code=event.status_code,
+                        )
                     )
-                )
-            else:
-                await self._send_h11_event(
-                    h11.InformationalResponse(
-                        headers=list(chain(event.headers, self.config.response_headers("h11"))),
-                        status_code=event.status_code,
+                else:
+                    await self._send_h11_event(
+                        h11.InformationalResponse(
+                            headers=list(chain(event.headers, self.config.response_headers("h11"))),
+                            status_code=event.status_code,
+                        )
                     )
-                )
-        elif isinstance(event, InformationalResponse):
-            pass  # Ignore for HTTP/1
-        elif isinstance(event, Body):
-            await self._send_h11_event(h11.Data(data=event.data))
-        elif isinstance(event, EndBody):
-            await self._send_h11_event(h11.EndOfMessage())
-        elif isinstance(event, Data):
-            await self.send(RawData(data=event.data))
-        elif isinstance(event, EndData):
-            pass
-        elif isinstance(event, StreamClosed):
-            await self._close_stream()
-            await self._maybe_recycle()
+            case StreamClosed():
+                await self._close_stream()
+                await self._maybe_recycle()
 
     async def _handle_events(self) -> None:
         while True:
