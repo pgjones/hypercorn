@@ -91,12 +91,13 @@ class TCPServer:
             case Closed():
                 await self._close()
             case RawData():
-                async with self.send_lock:
-                    try:
-                        self.writer.write(event.data)
-                        await self.writer.drain()
-                    except (ConnectionError, RuntimeError):
-                        await self.protocol.handle(Closed())
+                if not self.writer.is_closing():
+                    async with self.send_lock:
+                        try:
+                            self.writer.write(event.data)
+                            await self.writer.drain()
+                        except (ConnectionError, RuntimeError):
+                            await self.protocol.handle(Closed())
             case Updated():
                 if event.idle:
                     await self.idle_task.restart(self._task_group, self._idle_timeout)
@@ -127,6 +128,7 @@ class TCPServer:
             OSError,
             RuntimeError,
             asyncio.CancelledError,
+            SSLError,
         ):
             pass  # Already closed
         finally:

@@ -187,6 +187,7 @@ class H2Protocol:
                 try:
                     events = self.connection.receive_data(event.data)
                 except h2.exceptions.ProtocolError:
+                    await self._flush()
                     await self.send(Closed())
                     await self._close()
                 else:
