@@ -76,26 +76,36 @@ class TCPServer:
                 await self._read_data()
         except OSError:
             pass
+        except BaseExceptionGroup as error:
+            _, other_errors = error.split(trio.Cancelled)
+            if other_errors is not None:
+                await self.config.log.exception(
+                    "An error has occurred within Hypercorn. Please report this bug"
+                )
+        except Exception:
+            await self.config.log.exception(
+                "An error has occurred within Hypercorn. Please report this bug"
+            )
         finally:
             await self._close()
 
     async def protocol_send(self, event: Event) -> None:
-        if isinstance(event, RawData):
-            async with self.send_lock:
-                try:
-                    with trio.CancelScope() as cancel_scope:
-                        cancel_scope.shield = True
-                        await self.stream.send_all(event.data)
-                except (trio.BrokenResourceError, trio.ClosedResourceError):
-                    await self.protocol.handle(Closed())
-        elif isinstance(event, Closed):
-            await self._close()
-            await self.protocol.handle(Closed())
-        elif isinstance(event, Updated):
-            if event.idle:
-                await self.idle_task.restart(self._task_group, self._idle_timeout)
-            else:
-                await self.idle_task.stop()
+        match event:
+            case Closed():
+                await self._close()
+            case RawData():
+                async with self.send_lock:
+                    try:
+                        with trio.CancelScope() as cancel_scope:
+                            cancel_scope.shield = True
+                            await self.stream.send_all(event.data)
+                    except (trio.BrokenResourceError, trio.ClosedResourceError):
+                        await self.protocol.handle(Closed())
+            case Updated():
+                if event.idle:
+                    await self.idle_task.restart(self._task_group, self._idle_timeout)
+                else:
+                    await self.idle_task.stop()
 
     async def _read_data(self) -> None:
         while True:
@@ -127,6 +137,7 @@ class TCPServer:
             # Or it is a SSL stream
             pass
         await self.stream.aclose()
+        await self.idle_task.stop()
 
     async def _idle_timeout(self) -> None:
         with trio.move_on_after(self.config.keep_alive_timeout):

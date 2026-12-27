@@ -179,7 +179,7 @@ def _build_environ(scope: HTTPScope, body: bytes, drop_underscore_headers: bool)
         "PATH_INFO": path.encode("utf8").decode("latin1"),
         "QUERY_STRING": scope["query_string"].decode("ascii"),
         "SERVER_NAME": server[0],
-        "SERVER_PORT": server[1],
+        "SERVER_PORT": str(server[1]),
         "SERVER_PROTOCOL": "HTTP/%s" % scope["http_version"],
         "wsgi.version": (1, 0),
         "wsgi.url_scheme": scope.get("scheme", "http"),

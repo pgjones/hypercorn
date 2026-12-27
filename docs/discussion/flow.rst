@@ -1,5 +1,5 @@
-Flow
-====
+Flow & States
+=============
 
 These are the expected event flows/sequences.
 
@@ -20,6 +20,7 @@ specified to close on response.
      HTTPStream->>App:  http.request[more_body=False]
      App->>HTTPStream: http.response.start
      App->>HTTPStream: http.response.body
+     App->>HTTPStream: None
      HTTPStream->>H11/H2: Response
      H11/H2->>TCPServer: RawData
      HTTPStream->>H11/H2: Body

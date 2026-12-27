@@ -35,21 +35,8 @@ In the normal course of actions a stream should send a EndBody or
 EndData followed by a StreamClosed event to indicate that the stream
 has finished and the connection can be closed. However if the
 application errors the stream may only be able to send a StreamClosed
-event. Therefore the protocol only sends a StreamClosed event back to
-the stream on receipt of the StreamClosed from the stream.
+event.
 
 The protocol only sends a Closed event to the server if the connection
 must be closed, e.g. HTTP/1 without keep alive or an error.
 
-ASGI messages
--------------
-
-I've chosen to allow ASGI applications to continue to send messages to
-the server after the connection has closed and after the server has
-sent a disconnect message. Specifically Hypercorn will not error and
-instead no-op on receipt. This ensures that there isn't a race
-condition after the server has sent the disconnect message.
-
-Hypercorn guarantees to send the disconnect message, and send it only
-once, to each application instance. This message will be sent on
-closure of the connection (either on client or server closure).

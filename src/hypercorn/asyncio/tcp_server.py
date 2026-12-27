@@ -30,12 +30,12 @@ class TCPServer:
         self.app = app
         self.config = config
         self.context = context
+        self.lifespan_state = state
         self.loop = loop
         self.protocol: ProtocolWrapper
         self.reader = reader
         self.writer = writer
         self.send_lock = asyncio.Lock()
-        self.state = state
         self.idle_task = AsyncioSingleTask()
 
     def __await__(self) -> Generator[Any]:
@@ -61,7 +61,7 @@ class TCPServer:
                     self.config,
                     self.context,
                     task_group,
-                    ConnectionState(self.state),
+                    ConnectionState(self.lifespan_state),
                     ssl,
                     client,
                     server,
@@ -73,35 +73,47 @@ class TCPServer:
                 await self._read_data()
         except OSError:
             pass
+        except BaseExceptionGroup as error:
+            _, other_errors = error.split(asyncio.CancelledError)
+            if other_errors is not None:
+                await self.config.log.exception(
+                    "An error has occurred within Hypercorn. Please report this bug"
+                )
+        except Exception:
+            await self.config.log.exception(
+                "An error has occurred within Hypercorn. Please report this bug"
+            )
         finally:
             await self._close()
 
     async def protocol_send(self, event: Event) -> None:
-        if isinstance(event, RawData):
-            async with self.send_lock:
-                try:
-                    self.writer.write(event.data)
-                    await self.writer.drain()
-                except (ConnectionError, RuntimeError):
-                    await self.protocol.handle(Closed())
-        elif isinstance(event, Closed):
-            await self._close()
-        elif isinstance(event, Updated):
-            if event.idle:
-                await self.idle_task.restart(self._task_group, self._idle_timeout)
-            else:
-                await self.idle_task.stop()
+        match event:
+            case Closed():
+                await self._close()
+            case RawData():
+                if not self.writer.is_closing():
+                    async with self.send_lock:
+                        try:
+                            self.writer.write(event.data)
+                            await self.writer.drain()
+                        except (ConnectionError, RuntimeError):
+                            await self.protocol.handle(Closed())
+            case Updated():
+                if event.idle:
+                    await self.idle_task.restart(self._task_group, self._idle_timeout)
+                else:
+                    await self.idle_task.stop()
 
     async def _read_data(self) -> None:
-        while not self.reader.at_eof():
+        while True:
             try:
                 data = await asyncio.wait_for(self.reader.read(MAX_RECV), self.config.read_timeout)
             except (ConnectionError, OSError, TimeoutError, SSLError):
                 break
             else:
                 await self.protocol.handle(RawData(data))
-
-        await self.protocol.handle(Closed())
+                if data == b"":
+                    break
 
     async def _close(self) -> None:
         try:
@@ -116,6 +128,7 @@ class TCPServer:
             OSError,
             RuntimeError,
             asyncio.CancelledError,
+            SSLError,
         ):
             pass  # Already closed
         finally:
