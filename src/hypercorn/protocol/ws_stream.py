@@ -368,6 +368,9 @@ class WSStream:
                 case CloseConnection():
                     if self.connection.state == ConnectionState.REMOTE_CLOSING:
                         await self._send_wsproto_event(event.response())
+                    elif self.connection.state == ConnectionState.OPEN:  # wsproto ParseFailed
+                        await self._send_wsproto_event(CloseConnection(code=event.code))
+                    if self.app_state != AppState.CLOSED:
                         await self.app_put(
                             {
                                 "type": "websocket.disconnect",
@@ -375,7 +378,8 @@ class WSStream:
                                 "reason": event.reason,
                             }
                         )
-                        await self.send(StreamClosed(stream_id=self.stream_id))
+                    self.app_state = AppState.CLOSED
+                    await self.send(StreamClosed(stream_id=self.stream_id))
                 case Message():
                     try:
                         self.buffer.extend(event)
