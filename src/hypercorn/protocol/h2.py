@@ -175,9 +175,7 @@ class H2Protocol:
         except (h2.exceptions.StreamClosedError, KeyError, h2.exceptions.ProtocolError):
             # Stream or connection has closed whilst waiting to send
             # data, not a problem - just force close it.
-            await self.stream_buffers[stream_id].close()
-            del self.stream_buffers[stream_id]
-            self.priority.remove_stream(stream_id)
+            await self._close_stream_buffer(stream_id)
 
     async def handle(self, event: Event) -> None:
         match event:
@@ -265,6 +263,7 @@ class H2Protocol:
                 if event.stream_id in self.streams:  # Not present if response already sent
                     await self.streams[event.stream_id].handle(EndBody(stream_id=event.stream_id))
             elif isinstance(event, h2.events.StreamReset):
+                await self._close_stream_buffer(event.stream_id)
                 await self._close_stream(event.stream_id)
                 await self._window_updated(event.stream_id)
             elif isinstance(event, h2.events.WindowUpdated):
@@ -397,6 +396,15 @@ class H2Protocol:
             await self.streams[event.stream_id].handle(EndBody(stream_id=event.stream_id))
             self.keep_alive_requests += 1
 
+    async def _close_stream_buffer(self, stream_id: int) -> None:
+        buffer = self.stream_buffers.pop(stream_id, None)
+        if buffer is not None:
+            await buffer.close()
+        try:
+            self.priority.remove_stream(stream_id)
+        except priority.MissingStreamError:
+            pass
+
     async def _close_stream(self, stream_id: int) -> None:
         if stream_id in self.streams:
             stream = self.streams.pop(stream_id)
@@ -406,8 +414,9 @@ class H2Protocol:
     async def _close(self) -> None:
         self.closed = True
         self.connection.close_connection()
-        stream_ids = list(self.streams.keys())
+        stream_ids = list(dict.fromkeys([*self.streams.keys(), *self.stream_buffers.keys()]))
         for stream_id in stream_ids:
+            await self._close_stream_buffer(stream_id)
             await self._close_stream(stream_id)
         await self.has_data.set()
         await self._flush()

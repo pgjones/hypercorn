@@ -10,7 +10,7 @@ from h2.events import ConnectionTerminated, StreamReset
 from hypercorn.asyncio.worker_context import EventWrapper, WorkerContext
 from hypercorn.config import Config
 from hypercorn.events import Closed, RawData
-from hypercorn.protocol.events import EndBody, Response, StreamClosed
+from hypercorn.protocol.events import Body, EndBody, Response, StreamClosed
 from hypercorn.protocol.h2 import (
     BUFFER_HIGH_WATER,
     BUFFER_LOW_WATER,
@@ -220,3 +220,166 @@ async def test_protocol_early_response() -> None:
         await protocol.handle(RawData(data=client.data_to_send()))
         protocol.send.assert_awaited()  # type: ignore
         send_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_protocol_stream_reset_wakes_pending_send_with_zero_window() -> None:
+    async with asyncio.TaskGroup() as task_group:
+        protocol = H2Protocol(
+            Mock(),
+            Config(),
+            WorkerContext(None),
+            AsyncMock(),
+            ConnectionState({}),
+            False,
+            None,
+            None,
+            AsyncMock(),
+        )
+        send_task = task_group.create_task(protocol.send_task())
+        client = H2Connection()
+        client.initiate_connection()
+        client.update_settings({2: 0, 4: 0})  # disable push, INITIAL_WINDOW_SIZE=0
+        stream_id = client.get_next_available_stream_id()
+        client.send_headers(
+            stream_id,
+            [
+                (":method", "GET"),
+                (":path", "/"),
+                (":authority", "hypercorn"),
+                (":scheme", "https"),
+            ],
+            end_stream=True,
+        )
+        await protocol.handle(RawData(data=client.data_to_send()))
+        await protocol.stream_send(Response(stream_id=stream_id, status_code=200, headers=[]))
+
+        push_task = asyncio.create_task(
+            protocol.stream_send(Body(stream_id=stream_id, data=b"a" * (BUFFER_HIGH_WATER + 1)))
+        )
+        await asyncio.sleep(0)
+        assert not push_task.done()
+        assert stream_id in protocol.stream_buffers
+
+        client.reset_stream(stream_id, 8)
+        await protocol.handle(RawData(data=client.data_to_send()))
+        await asyncio.wait_for(push_task, timeout=1)
+        assert stream_id not in protocol.stream_buffers
+        send_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_protocol_close_wakes_pending_send_and_frees_buffer() -> None:
+    protocol = H2Protocol(
+        Mock(),
+        Config(),
+        WorkerContext(None),
+        AsyncMock(),
+        ConnectionState({}),
+        False,
+        None,
+        None,
+        AsyncMock(),
+    )
+    client = H2Connection()
+    client.initiate_connection()
+    stream_id = client.get_next_available_stream_id()
+    client.send_headers(
+        stream_id,
+        [
+            (":method", "GET"),
+            (":path", "/"),
+            (":authority", "hypercorn"),
+            (":scheme", "https"),
+        ],
+        end_stream=True,
+    )
+    await protocol.handle(RawData(data=client.data_to_send()))
+    await protocol.stream_send(Response(stream_id=stream_id, status_code=200, headers=[]))
+    await protocol.stream_send(Body(stream_id=stream_id, data=b"a" * 1024))
+    drain_task = asyncio.create_task(protocol.stream_send(EndBody(stream_id=stream_id)))
+    await asyncio.sleep(0)
+    assert not drain_task.done()
+
+    await protocol.handle(Closed())
+    await asyncio.wait_for(drain_task, timeout=1)
+    assert stream_id not in protocol.stream_buffers
+
+
+@pytest.mark.asyncio
+async def test_protocol_close_frees_buffer_after_stream_already_popped() -> None:
+    protocol = H2Protocol(
+        Mock(),
+        Config(),
+        WorkerContext(None),
+        AsyncMock(),
+        ConnectionState({}),
+        False,
+        None,
+        None,
+        AsyncMock(),
+    )
+    client = H2Connection()
+    client.initiate_connection()
+    stream_id = client.get_next_available_stream_id()
+    client.send_headers(
+        stream_id,
+        [
+            (":method", "GET"),
+            (":path", "/"),
+            (":authority", "hypercorn"),
+            (":scheme", "https"),
+        ],
+        end_stream=True,
+    )
+    await protocol.handle(RawData(data=client.data_to_send()))
+    await protocol.stream_send(Response(stream_id=stream_id, status_code=200, headers=[]))
+    await protocol.stream_send(Body(stream_id=stream_id, data=b"a" * 1024))
+    drain_task = asyncio.create_task(protocol.stream_send(EndBody(stream_id=stream_id)))
+    await asyncio.sleep(0)
+    await protocol._close_stream(stream_id)
+    assert stream_id not in protocol.streams
+    assert stream_id in protocol.stream_buffers
+
+    await protocol.handle(Closed())
+    await asyncio.wait_for(drain_task, timeout=1)
+    assert stream_id not in protocol.stream_buffers
+
+
+@pytest.mark.asyncio
+async def test_protocol_stream_reset_wakes_pending_drain() -> None:
+    protocol = H2Protocol(
+        Mock(),
+        Config(),
+        WorkerContext(None),
+        AsyncMock(),
+        ConnectionState({}),
+        False,
+        None,
+        None,
+        AsyncMock(),
+    )
+    client = H2Connection()
+    client.initiate_connection()
+    stream_id = client.get_next_available_stream_id()
+    client.send_headers(
+        stream_id,
+        [
+            (":method", "GET"),
+            (":path", "/"),
+            (":authority", "hypercorn"),
+            (":scheme", "https"),
+        ],
+        end_stream=True,
+    )
+    await protocol.handle(RawData(data=client.data_to_send()))
+    await protocol.stream_send(Response(stream_id=stream_id, status_code=200, headers=[]))
+    await protocol.stream_send(Body(stream_id=stream_id, data=b"a" * 1024))
+    drain_task = asyncio.create_task(protocol.stream_send(EndBody(stream_id=stream_id)))
+    await asyncio.sleep(0)
+    assert not drain_task.done()
+
+    client.reset_stream(stream_id, 8)
+    await protocol.handle(RawData(data=client.data_to_send()))
+    await asyncio.wait_for(drain_task, timeout=1)
+    assert stream_id not in protocol.stream_buffers

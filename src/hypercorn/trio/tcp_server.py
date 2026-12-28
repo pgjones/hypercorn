@@ -122,7 +122,6 @@ class TCPServer:
                 await self.protocol.handle(RawData(bytes(data)))
                 if data == b"":
                     break
-        await self.protocol.handle(Closed())
 
     async def _close(self) -> None:
         try:
