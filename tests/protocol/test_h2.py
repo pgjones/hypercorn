@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 from h2.connection import H2Connection
-from h2.events import ConnectionTerminated, StreamReset
+from h2.events import RemoteSettingsChanged, StreamReset
 
 from hypercorn.asyncio.worker_context import EventWrapper, WorkerContext
 from hypercorn.config import Config
@@ -167,7 +167,7 @@ async def test_protocol_keep_alive_max_requests() -> None:
         None,
         AsyncMock(),
     )
-    protocol.config.keep_alive_max_requests = 0
+    protocol.config.keep_alive_max_requests = 1
     client = H2Connection()
     client.initiate_connection()
     headers = [
@@ -176,11 +176,15 @@ async def test_protocol_keep_alive_max_requests() -> None:
         (":authority", "hypercorn"),
         (":scheme", "https"),
     ]
-    client.send_headers(1, headers, end_stream=True)
+    for stream_id in (1, 3):
+        client.send_headers(stream_id, headers, end_stream=True)
     await protocol.handle(RawData(data=client.data_to_send()))
     protocol.send.assert_awaited()  # type: ignore
-    events = client.receive_data(protocol.send.call_args_list[1].args[0].data)  # type: ignore
-    assert isinstance(events[-1], ConnectionTerminated)
+    events = client.receive_data(protocol.send.call_args_list[2].args[0].data)  # type: ignore
+    assert isinstance(events[-1], RemoteSettingsChanged)
+    await protocol.stream_send(StreamClosed(stream_id=1))
+    await protocol.stream_send(StreamClosed(stream_id=3))
+    assert protocol.send.call_args_list[-1] == call(Closed())  # type: ignore
 
 
 @pytest.mark.asyncio

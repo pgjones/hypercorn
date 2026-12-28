@@ -186,8 +186,8 @@ class H2Protocol:
                     events = self.connection.receive_data(event.data)
                 except h2.exceptions.ProtocolError:
                     await self._flush()
-                    await self.send(Closed())
                     await self._close()
+                    await self.send(Closed())
                 else:
                     await self._handle_events(events)
 
@@ -225,8 +225,12 @@ class H2Protocol:
                         stream.idle for stream in self.streams.values()
                     )
                     await self.send(Updated(idle=idle))
-                    if idle and self.context.terminated.is_set():
+                    if idle and (
+                        self.context.terminated.is_set()
+                        or self.keep_alive_requests >= self.config.keep_alive_max_requests
+                    ):
                         await self._close()
+                        await self.send(Closed())
         except (
             BufferCompleteError,
             KeyError,
@@ -250,7 +254,9 @@ class H2Protocol:
                     await self.send(Updated(idle=False))
 
                 if self.keep_alive_requests >= self.config.keep_alive_max_requests:
-                    self.connection.close_connection()
+                    self.connection.update_settings(
+                        {h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS: 0}
+                    )
             elif isinstance(event, h2.events.DataReceived):
                 if event.stream_id in self.streams:  # Not present if response already sent
                     await self.streams[event.stream_id].handle(
