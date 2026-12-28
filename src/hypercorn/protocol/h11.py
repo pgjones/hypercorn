@@ -200,7 +200,7 @@ class H11Protocol:
             if sanitised_name == "upgrade":
                 upgrade_value = value.decode("latin1").strip()
             elif sanitised_name == "connection":
-                connection_tokens = {token.lower() for token in split_list_header(value)}
+                connection_tokens |= {token.lower() for token in split_list_header(value)}
 
         if (
             b"upgrade" in connection_tokens
@@ -311,7 +311,7 @@ class H11Protocol:
             elif sanitised_name in {"content-length", "transfer-encoding"}:
                 has_body = True
             elif sanitised_name == "connection":
-                connection_tokens = {token.lower() for token in split_list_header(value)}
+                connection_tokens |= {token.lower() for token in split_list_header(value)}
             elif sanitised_name == "http2-settings":
                 settings_headers += 1
 

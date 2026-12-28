@@ -70,27 +70,27 @@ class Handshake:
     ) -> None:
         self.accepted = False
         self.http_version = http_version
-        self.connection_tokens: list[bytes] | None = None
+        self.connection_tokens: list[bytes] = []
         self.enable_per_message_deflate = enable_per_message_deflate
-        self.extensions: list[str] | None = None
+        self.extensions: list[str] = []
         self.key: bytes | None = None
-        self.subprotocols: list[str] | None = None
+        self.subprotocols: list[str] = []
         self.upgrade: bytes | None = None
         self.version: bytes | None = None
         for name, value in headers:
             name = name.lower()
             if name == b"connection":
-                self.connection_tokens = split_list_header(value)
+                self.connection_tokens.extend(split_list_header(value))
             elif name == b"sec-websocket-extensions":
-                self.extensions = [
+                self.extensions.extend(
                     extension.decode("latin-1") for extension in split_list_header(value)
-                ]
+                )
             elif name == b"sec-websocket-key":
                 self.key = value
             elif name == b"sec-websocket-protocol":
-                self.subprotocols = [
+                self.subprotocols.extend(
                     extension.decode("latin-1") for extension in split_list_header(value)
-                ]
+                )
             elif name == b"sec-websocket-version":
                 self.version = value
             elif name == b"upgrade":
@@ -102,9 +102,7 @@ class Handshake:
         elif self.http_version == "1.1":
             if self.key is None:
                 return False
-            if self.connection_tokens is None or not any(
-                token.lower() == b"upgrade" for token in self.connection_tokens
-            ):
+            if not any(token.lower() == b"upgrade" for token in self.connection_tokens):
                 return False
             if self.upgrade.lower() != b"websocket":
                 return False
@@ -120,7 +118,7 @@ class Handshake:
     ) -> tuple[int, list[tuple[bytes, bytes]], Connection]:
         headers = []
         if subprotocol is not None:
-            if self.subprotocols is None or subprotocol not in self.subprotocols:
+            if subprotocol not in self.subprotocols:
                 raise Exception("Invalid Subprotocol")
             else:
                 headers.append((b"sec-websocket-protocol", subprotocol.encode()))
@@ -129,7 +127,7 @@ class Handshake:
         if self.enable_per_message_deflate:
             extensions.append(PerMessageDeflate())
         accepts = None
-        if self.extensions is not None:
+        if len(self.extensions) > 0:
             accepts = server_extensions_handshake(self.extensions, extensions)
 
         if accepts:
@@ -250,7 +248,7 @@ class WSStream:
                     "client": self.client,
                     "server": self.server,
                     "state": event.state.copy(),  # type: ignore[typeddict-item]
-                    "subprotocols": self.handshake.subprotocols or [],
+                    "subprotocols": self.handshake.subprotocols,
                     "extensions": {"websocket.http.response": {}},
                 }
 
