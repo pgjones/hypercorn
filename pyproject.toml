@@ -44,6 +44,8 @@ dev = [
     "hypothesis",
     "pytest",
     "pytest-asyncio",
+    "pytest-cov",
+    "pytest-sugar",
     "pytest-trio",
     "trio"
 ]
