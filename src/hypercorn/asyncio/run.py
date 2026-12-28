@@ -219,6 +219,7 @@ def uvloop_worker(
     _run(
         partial(worker_serve, app, config, sockets=sockets),
         debug=config.debug,
+        eager_tasks=False,
         shutdown_trigger=shutdown_trigger,
         loop_factory=uvloop.new_event_loop,
     )
@@ -228,13 +229,15 @@ def _run(
     main: Callable,
     *,
     debug: bool = False,
+    eager_tasks: bool = True,
     shutdown_trigger: Callable[..., Awaitable[None]] | None = None,
     loop_factory: Callable[[], asyncio.AbstractEventLoop] | None = None,
 ) -> None:
     with asyncio.Runner(debug=debug, loop_factory=loop_factory) as runner:
         runner.get_loop().set_exception_handler(_exception_handler)
-        # With Python 3.16 use eager_tasks argument to Runner
-        runner.get_loop().set_task_factory(asyncio.eager_task_factory)
+        if eager_tasks:
+            # With Python 3.16 use eager_tasks argument to Runner
+            runner.get_loop().set_task_factory(asyncio.eager_task_factory)
         runner.run(main(shutdown_trigger=shutdown_trigger))
 
 
