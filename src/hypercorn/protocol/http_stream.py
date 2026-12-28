@@ -104,7 +104,7 @@ class HTTPStream:
                 self.scope = {
                     "type": "http",
                     "http_version": event.http_version,
-                    "asgi": {"spec_version": "2.4", "version": "3.0"},
+                    "asgi": {"spec_version": "2.5", "version": "3.0"},
                     "method": event.method,
                     "scheme": self.scheme,
                     "path": unquote(path.decode("latin-1")),

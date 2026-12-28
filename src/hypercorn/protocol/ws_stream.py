@@ -212,7 +212,7 @@ class WSStream:
         self.start_time: float
         self.stream_id = stream_id
 
-        self.connection: Connection
+        self.connection: Connection | None = None
         self.handshake: Handshake
 
     @property
@@ -239,7 +239,7 @@ class WSStream:
                 path, _, query_string = event.raw_path.partition(b"?")
                 self.scope = {
                     "type": "websocket",
-                    "asgi": {"spec_version": "2.4", "version": "3.0"},
+                    "asgi": {"spec_version": "2.5", "version": "3.0"},
                     "scheme": self.scheme,
                     "http_version": event.http_version,
                     "path": unquote(path.decode("latin-1")),
@@ -274,9 +274,14 @@ class WSStream:
             case StreamClosed(), AppState.CONNECTED | AppState.HANDSHAKE | AppState.RESPONSE:
                 self.app_state = AppState.CLOSED
                 self.closed = True
-                await self.app_put(
-                    {"type": "websocket.disconnect", "code": CloseReason.ABNORMAL_CLOSURE.value}
-                )
+                if self.connection.state != ConnectionState.CLOSED:
+                    await self.app_put(
+                        {
+                            "type": "websocket.disconnect",
+                            "code": CloseReason.ABNORMAL_CLOSURE.value,
+                            "reason": None,
+                        }
+                    )
                 await self.config.log.access(self.scope, None, time() - self.start_time)
             case _, _:
                 original_state = self.app_state
@@ -359,26 +364,33 @@ class WSStream:
 
     async def _handle_events(self) -> None:
         for event in self.connection.events():
-            if isinstance(event, Message):
-                try:
-                    self.buffer.extend(event)
-                except FrameTooLargeError:
-                    self.buffer.clear()
-                    await self._send_wsproto_event(
-                        CloseConnection(code=CloseReason.MESSAGE_TOO_BIG)
-                    )
-                    await self.send(StreamClosed(stream_id=self.stream_id))
-                    break
-
-                if event.message_finished:
-                    await self.app_put(self.buffer.to_message())
-                    self.buffer.clear()
-            elif isinstance(event, Ping):
-                await self._send_wsproto_event(event.response())
-            elif isinstance(event, CloseConnection):
-                if self.connection.state == ConnectionState.REMOTE_CLOSING:
+            match event:
+                case CloseConnection():
+                    if self.connection.state == ConnectionState.REMOTE_CLOSING:
+                        await self._send_wsproto_event(event.response())
+                        await self.app_put(
+                            {
+                                "type": "websocket.disconnect",
+                                "code": event.code,
+                                "reason": event.reason,
+                            }
+                        )
+                        await self.send(StreamClosed(stream_id=self.stream_id))
+                case Message():
+                    try:
+                        self.buffer.extend(event)
+                    except FrameTooLargeError:
+                        self.buffer.clear()
+                        await self._send_wsproto_event(
+                            CloseConnection(code=CloseReason.MESSAGE_TOO_BIG)
+                        )
+                        await self.send(StreamClosed(stream_id=self.stream_id))
+                        break
+                    if event.message_finished:
+                        await self.app_put(self.buffer.to_message())
+                        self.buffer.clear()
+                case Ping():
                     await self._send_wsproto_event(event.response())
-                await self.send(StreamClosed(stream_id=self.stream_id))
 
     async def _send_error_response(self, status_code: int) -> None:
         self.response = {

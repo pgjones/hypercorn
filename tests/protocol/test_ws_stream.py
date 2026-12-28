@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 import pytest_asyncio
-from wsproto.events import BytesMessage, TextMessage
+from wsproto import Connection as WSConnection, ConnectionType
+from wsproto.events import BytesMessage, CloseConnection, TextMessage
 
 from hypercorn.asyncio.task_group import TaskGroup
 from hypercorn.asyncio.worker_context import WorkerContext
@@ -190,7 +191,7 @@ async def test_handle_request(stream: WSStream) -> None:
     scope = stream.task_group.spawn_app.call_args[0][2]  # type: ignore
     assert scope == {
         "type": "websocket",
-        "asgi": {"spec_version": "2.4", "version": "3.0"},
+        "asgi": {"spec_version": "2.5", "version": "3.0"},
         "scheme": "ws",
         "http_version": "2",
         "path": "/",
@@ -218,12 +219,7 @@ async def test_handle_data_before_acceptance(stream: WSStream) -> None:
             state=ConnectionState({}),
         )
     )
-    await stream.handle(
-        Data(
-            stream_id=1,
-            data=b"X",
-        )
-    )
+    await stream.handle(Data(stream_id=1, data=b"X"))
     assert stream.send.call_args_list == [  # type: ignore
         call(
             Response(
@@ -274,12 +270,36 @@ async def test_handle_closed(stream: WSStream) -> None:
             state=ConnectionState({}),
         )
     )
+    stream.connection = WSConnection(ConnectionType.SERVER)
     await stream.handle(StreamClosed(stream_id=1))
     stream.app_put.assert_called()  # type: ignore
     assert stream.app_put.call_args_list == [  # type: ignore
         call({"type": "websocket.connect"}),
-        call({"type": "websocket.disconnect", "code": 1006}),
+        call({"type": "websocket.disconnect", "code": 1006, "reason": None}),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [1000, 4001])
+async def test_handle_client_close(stream: WSStream, code: int) -> None:
+    await stream.handle(
+        Request(
+            stream_id=1,
+            http_version="2",
+            headers=[(b"sec-websocket-version", b"13")],
+            raw_path=b"/",
+            method="GET",
+            state=ConnectionState({}),
+        )
+    )
+    await stream.app_send(cast(WebsocketAcceptEvent, {"type": "websocket.accept"}))
+    stream.app_put = AsyncMock()
+    client = WSConnection(ConnectionType.CLIENT)
+    await stream.handle(Data(stream_id=1, data=client.send(CloseConnection(code=code))))
+    await stream.handle(StreamClosed(stream_id=1))
+    stream.app_put.assert_awaited_once_with(
+        {"type": "websocket.disconnect", "code": code, "reason": ""}
+    )
 
 
 @pytest.mark.asyncio
@@ -549,7 +569,8 @@ def test_stream_idle(stream: WSStream, state: AppState, idle: bool) -> None:
 
 
 @pytest.mark.asyncio
-async def test_closure(stream: WSStream) -> None:
+async def test_socket_closure(stream: WSStream) -> None:
+    stream.connection = WSConnection(ConnectionType.SERVER)
     await stream.handle(
         Request(
             stream_id=1,
@@ -573,7 +594,9 @@ async def test_closure(stream: WSStream) -> None:
     assert stream.closed
     # It is important that the disconnect message has only been sent
     # once.
-    assert stream.app_put.call_args_list == [call({"type": "websocket.disconnect", "code": 1006})]
+    assert stream.app_put.call_args_list == [
+        call({"type": "websocket.disconnect", "code": 1006, "reason": None})
+    ]
 
 
 @pytest.mark.asyncio
