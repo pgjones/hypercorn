@@ -10,6 +10,7 @@ from multiprocessing.synchronize import Event as EventType
 from os import getpid
 from random import randint
 from socket import socket
+from sys import version_info
 from typing import Any
 
 from .lifespan import Lifespan
@@ -103,7 +104,10 @@ async def worker_serve(
 
                         for server in servers:
                             server.close()
-                            server.close_clients()
+                            try:
+                                server.close_clients()
+                            except AttributeError:
+                                pass  # uvloop doesn't support close_clients yet
 
                         server_timeout.reschedule(loop.time() + config.graceful_timeout)
 
@@ -216,10 +220,14 @@ def uvloop_worker(
     if shutdown_event is not None:
         shutdown_trigger = partial(check_multiprocess_shutdown_event, shutdown_event, asyncio.sleep)
 
+    eager_tasks = True
+    if version_info < (3, 14):
+        eager_tasks = False
+
     _run(
         partial(worker_serve, app, config, sockets=sockets),
         debug=config.debug,
-        eager_tasks=False,
+        eager_tasks=eager_tasks,
         shutdown_trigger=shutdown_trigger,
         loop_factory=uvloop.new_event_loop,
     )
