@@ -109,6 +109,7 @@ class TCPServer:
             try:
                 data = await asyncio.wait_for(self.reader.read(MAX_RECV), self.config.read_timeout)
             except (ConnectionError, OSError, TimeoutError, SSLError):
+                await self.protocol.handle(Closed())
                 break
             else:
                 await self.protocol.handle(RawData(data))
