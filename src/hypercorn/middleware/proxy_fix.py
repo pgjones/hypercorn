@@ -41,11 +41,11 @@ class ProxyFixMiddleware:
                 is not None
             ):
                 for part in value.split(";"):
-                    if part.startswith("for="):
+                    if part.lstrip().startswith("for="):
                         client = part[4:].strip()
-                    elif part.startswith("host="):
+                    elif part.lstrip().startswith("host="):
                         host = part[5:].strip()
-                    elif part.startswith("proto="):
+                    elif part.lstrip().startswith("proto="):
                         scheme = part[6:].strip()
 
             else:
