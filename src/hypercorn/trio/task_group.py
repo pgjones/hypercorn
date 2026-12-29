@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, suppress
+from contextlib import AbstractAsyncContextManager
 from types import TracebackType
 from typing import Any
 
@@ -65,11 +65,13 @@ class TaskGroup:
         async def put(message: ASGIReceiveEvent) -> None:
             """Let a response close its own input even if the app queue is full."""
             if message["type"] == "http.disconnect":
-                await app_send_channel.aclose()
+                app_send_channel.close()
             else:
-                # An early response can close the channel during a blocked body send.
-                with suppress(trio.ClosedResourceError):
+                try:
                     await app_send_channel.send(message)
+                except trio.ClosedResourceError:
+                    # An early response can finish while the body producer is blocked.
+                    pass
 
         self._nursery.start_soon(
             _handle,
