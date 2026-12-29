@@ -14,10 +14,17 @@ class ProxyFixMiddleware:
         app: ASGIFramework,
         mode: Literal["legacy", "modern"] = "legacy",
         trusted_hops: int = 1,
+        trusted_proto_hops: int | None = None,
+        trusted_host_hops: int | None = None,
     ) -> None:
         self.app = app
         self.mode = mode
         self.trusted_hops = trusted_hops
+        # Some load balancers (e.g. GCP and AWS) set a single
+        # X-Forwarded-Proto/X-Forwarded-Host value rather than one per
+        # proxy, so allow those counts to differ from trusted_hops.
+        self.trusted_proto_hops = trusted_hops if trusted_proto_hops is None else trusted_proto_hops
+        self.trusted_host_hops = trusted_hops if trusted_host_hops is None else trusted_host_hops
 
     async def __call__(self, scope: Scope, receive: Callable, send: Callable) -> None:
         # Keep the `or` instead of `in {'http' …}` to allow type narrowing
@@ -43,8 +50,8 @@ class ProxyFixMiddleware:
 
             else:
                 client = _get_trusted_value(b"x-forwarded-for", headers, self.trusted_hops)
-                scheme = _get_trusted_value(b"x-forwarded-proto", headers, self.trusted_hops)
-                host = _get_trusted_value(b"x-forwarded-host", headers, self.trusted_hops)
+                scheme = _get_trusted_value(b"x-forwarded-proto", headers, self.trusted_proto_hops)
+                host = _get_trusted_value(b"x-forwarded-host", headers, self.trusted_host_hops)
 
             if client is not None:
                 scope["client"] = (client, 0)

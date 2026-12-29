@@ -1,3 +1,10 @@
+Unreleased
+----------
+
+* Add ``trusted_proto_hops`` and ``trusted_host_hops`` arguments to
+  ``ProxyFixMiddleware`` for load balancers that set a single
+  ``X-Forwarded-Proto``/``X-Forwarded-Host`` value.
+
 0.18.0 2025-11-08
 -----------------
 
