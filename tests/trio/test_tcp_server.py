@@ -12,6 +12,32 @@ from hypercorn.trio.worker_context import WorkerContext
 from ..helpers import echo_framework, MockSocket
 
 
+@pytest.mark.parametrize("timeout", [None, 0, 1])
+@pytest.mark.trio
+async def test_read_timeout(
+    timeout: int | None, autojump_clock: trio.testing.MockClock, nursery: trio.Nursery
+) -> None:
+    """A partial header times out only when a positive read timeout is configured."""
+    client, stream = trio.testing.memory_stream_pair()
+    stream = cast("trio.SSLStream[trio.SocketStream]", stream)
+    stream.socket = MockSocket()
+    config = Config()
+    config.read_timeout = timeout
+    server = TCPServer(ASGIWrapper(echo_framework), config, WorkerContext(None), {}, stream)
+    nursery.start_soon(server.run)
+    await client.send_all(b"GET / HTTP/1.1\r\n")
+    await trio.testing.wait_all_tasks_blocked()
+    autojump_clock.jump(2)
+    await trio.testing.wait_all_tasks_blocked()
+    if timeout:
+        with trio.fail_after(1):
+            assert await client.receive_some(1024) == b""
+    else:
+        await client.send_all(b"Host: hypercorn\r\n\r\n")
+        assert (await client.receive_some(1024)).startswith(b"HTTP/1.1 200 ")
+        await client.send_eof()
+
+
 @pytest.mark.trio
 async def test_complets_on_half_close(nursery: trio._core._run.Nursery) -> None:
     client_stream, server_stream = trio.testing.memory_stream_pair()
