@@ -36,3 +36,12 @@ The ``trusted_hops`` argument should be set to the number of proxies
 that are chained in front of Hypercorn. You should set this to how
 many proxies are setting the headers so the middleware knows what to
 trust.
+
+Some load balancers, such as those on GCP and AWS, set a single
+``X-Forwarded-Proto`` (and ``X-Forwarded-Host``) value rather than one
+value per proxy, even when ``X-Forwarded-For`` has an entry for each
+proxy. For such setups set ``trusted_proto_hops`` and/or
+``trusted_host_hops`` to the number of values those headers carry,
+for example ``ProxyFixMiddleware(app, trusted_hops=2,
+trusted_proto_hops=1, trusted_host_hops=1)``. They default to
+``trusted_hops``.
