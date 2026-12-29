@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 
 from aioquic.h3.connection import H3Connection
-from aioquic.h3.events import DataReceived, HeadersReceived
+from aioquic.h3.events import DataReceived, HeadersReceived, StopReceived
 from aioquic.quic.connection import QuicConnection
 from aioquic.quic.events import QuicEvent
 
@@ -52,40 +52,52 @@ class H3Protocol:
 
     async def handle(self, quic_event: QuicEvent) -> None:
         for event in self.connection.handle_event(quic_event):
-            if isinstance(event, HeadersReceived):
-                if not self.context.terminated.is_set():
-                    await self._create_stream(event)
+            match event:
+                case DataReceived():
+                    await self.streams[event.stream_id].handle(
+                        Body(stream_id=event.stream_id, data=event.data)
+                    )
                     if event.stream_ended:
                         await self.streams[event.stream_id].handle(
                             EndBody(stream_id=event.stream_id)
                         )
-            elif isinstance(event, DataReceived):
-                await self.streams[event.stream_id].handle(
-                    Body(stream_id=event.stream_id, data=event.data)
-                )
-                if event.stream_ended:
-                    await self.streams[event.stream_id].handle(EndBody(stream_id=event.stream_id))
+                case HeadersReceived():
+                    if not self.context.terminated.is_set():
+                        await self._create_stream(event)
+                        if event.stream_ended:
+                            await self.streams[event.stream_id].handle(
+                                EndBody(stream_id=event.stream_id)
+                            )
+                case StopReceived():
+                    await self._close_stream(event.stream_id)
 
     async def stream_send(self, event: StreamEvent) -> None:
-        if isinstance(event, (InformationalResponse, Response)):
-            self.connection.send_headers(
-                event.stream_id,
-                [(b":status", b"%d" % event.status_code)]
-                + event.headers
-                + self.config.response_headers("h3"),
-            )
-            await self.send()
-        elif isinstance(event, (Body, Data)):
-            self.connection.send_data(event.stream_id, event.data, False)
-            await self.send()
-        elif isinstance(event, (EndBody, EndData)):
-            self.connection.send_data(event.stream_id, b"", True)
-            await self.send()
-        elif isinstance(event, Trailers):
-            self.connection.send_headers(event.stream_id, event.headers)
-            await self.send()
-        elif isinstance(event, StreamClosed):
-            self.streams.pop(event.stream_id, None)
+        match event:
+            case Body() | Data():
+                self.connection.send_data(event.stream_id, event.data, False)
+                await self.send()
+            case EndBody() | EndData():
+                self.connection.send_data(event.stream_id, b"", True)
+                await self.send()
+            case InformationalResponse() | Response():
+                self.connection.send_headers(
+                    event.stream_id,
+                    [(b":status", b"%d" % event.status_code)]
+                    + event.headers
+                    + self.config.response_headers("h3"),
+                )
+                await self.send()
+            case StreamClosed():
+                await self._close_stream(event.stream_id)
+                idle = len(self.streams) == 0 or all(
+                    stream.idle for stream in self.streams.values()
+                )
+                if idle and self.context.terminated.is_set():
+                    self.connection.send_goaway()
+                    await self.send()
+            case Trailers():
+                self.connection.send_headers(event.stream_id, event.headers)
+                await self.send()
 
     async def _create_stream(self, request: HeadersReceived) -> None:
         raw_path: bytes | None = None
@@ -147,3 +159,12 @@ class H3Protocol:
             )
         )
         await self.context.mark_request()
+
+    async def close(self) -> None:
+        for stream_id in list(self.streams):
+            await self._close_stream(stream_id)
+
+    async def _close_stream(self, stream_id: int) -> None:
+        stream = self.streams.pop(stream_id, None)
+        if stream is not None:
+            await stream.handle(StreamClosed(stream_id=stream_id))

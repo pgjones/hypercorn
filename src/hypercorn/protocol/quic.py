@@ -106,7 +106,9 @@ class QuicProtocol:
                 connection.quic.receive_datagram(event.data, event.address, now=self.context.time())
                 await self._handle_events(connection, event.address)
         elif isinstance(event, Closed):
-            pass
+            for connection in self.connections.values():
+                if connection.h3 is not None:
+                    await connection.h3.close()
 
     async def send_all(self, connection: _Connection) -> None:
         for data, address in connection.quic.datagrams_to_send(now=self.context.time()):
@@ -128,6 +130,8 @@ class QuicProtocol:
                 for cid in connection.cids:
                     del self.connections[cid]
                 connection.cids = set()
+                if connection.h3 is not None:
+                    await connection.h3.close()
             elif isinstance(event, ProtocolNegotiated):
                 connection.h3 = H3Protocol(
                     self.app,
