@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 from h2.connection import H2Connection
-from h2.events import RemoteSettingsChanged, StreamReset
+from h2.errors import ErrorCodes
+from h2.events import ConnectionTerminated, RemoteSettingsChanged, StreamReset
+from h2.settings import SettingCodes
 
 from hypercorn.asyncio.worker_context import EventWrapper, WorkerContext
 from hypercorn.config import Config
@@ -387,3 +389,138 @@ async def test_protocol_stream_reset_wakes_pending_drain() -> None:
     await protocol.handle(RawData(data=client.data_to_send()))
     await asyncio.wait_for(drain_task, timeout=1)
     assert stream_id not in protocol.stream_buffers
+
+
+@pytest.mark.asyncio
+async def test_protocol_max_concurrent_streams_refuses_excess_stream() -> None:
+    sent: list[bytes] = []
+
+    async def send(event: object) -> None:
+        if isinstance(event, RawData):
+            sent.append(event.data)
+
+    config = Config()
+    config.h2_max_concurrent_streams = 2
+    worker_task_group = Mock()
+    worker_task_group.spawn_app = AsyncMock()
+    protocol = H2Protocol(
+        Mock(),
+        config,
+        WorkerContext(None),
+        worker_task_group,
+        ConnectionState({}),
+        False,
+        None,
+        None,
+        send,
+    )
+    async with asyncio.TaskGroup() as task_group:
+        send_task = task_group.create_task(protocol.send_task())
+        client = H2Connection()
+        await protocol.initiate()
+        client.initiate_connection()
+
+        # Verify the server still advertises the configured limit while keeping
+        # the client unaware (as when requests race ahead of server SETTINGS).
+        server_settings = b"".join(sent)
+        sent.clear()
+        inspector = H2Connection()
+        inspector.initiate_connection()
+        server_events = inspector.receive_data(server_settings)
+        settings_event = next(
+            event for event in server_events if isinstance(event, RemoteSettingsChanged)
+        )
+        assert settings_event.changed_settings[SettingCodes.MAX_CONCURRENT_STREAMS].new_value == 2
+
+        # Send 3 concurrent requests in one batch exceeding the limit of 2.
+        headers = [
+            (":method", "GET"),
+            (":path", "/"),
+            (":authority", "hypercorn"),
+            (":scheme", "https"),
+        ]
+        s1 = client.get_next_available_stream_id()
+        client.send_headers(s1, headers, end_stream=True)
+        s3 = client.get_next_available_stream_id()
+        client.send_headers(s3, headers, end_stream=True)
+        s5 = client.get_next_available_stream_id()
+        client.send_headers(s5, headers, end_stream=True)
+
+        await protocol.handle(RawData(data=client.data_to_send()))
+        response_events = client.receive_data(server_settings + b"".join(sent))
+        sent.clear()
+
+        assert not protocol.closed
+        assert set(protocol.streams.keys()) == {s1, s3}
+        assert not any(isinstance(event, ConnectionTerminated) for event in response_events)
+        resets = [event for event in response_events if isinstance(event, StreamReset)]
+        assert len(resets) == 1
+        assert resets[0].stream_id == s5
+        assert resets[0].error_code == ErrorCodes.REFUSED_STREAM
+
+        # After one active stream completes, a new stream is accepted.
+        await protocol.stream_send(
+            Response(stream_id=s1, status_code=200, headers=[(b"content-length", b"0")])
+        )
+        await protocol.stream_send(EndBody(stream_id=s1))
+        await protocol.stream_send(StreamClosed(stream_id=s1))
+        await asyncio.sleep(0)
+        client.receive_data(b"".join(sent))
+        sent.clear()
+        s7 = client.get_next_available_stream_id()
+        client.send_headers(s7, headers, end_stream=True)
+        await protocol.handle(RawData(data=client.data_to_send()))
+        assert set(protocol.streams.keys()) == {s3, s7}
+
+        await protocol.handle(Closed())
+        send_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_protocol_max_concurrent_streams_with_raced_client_reset() -> None:
+    sent: list[bytes] = []
+
+    async def send(event: object) -> None:
+        if isinstance(event, RawData):
+            sent.append(event.data)
+
+    config = Config()
+    config.h2_max_concurrent_streams = 1
+    worker_task_group = Mock()
+    worker_task_group.spawn_app = AsyncMock()
+    protocol = H2Protocol(
+        Mock(),
+        config,
+        WorkerContext(None),
+        worker_task_group,
+        ConnectionState({}),
+        False,
+        None,
+        None,
+        send,
+    )
+    async with asyncio.TaskGroup() as task_group:
+        send_task = task_group.create_task(protocol.send_task())
+        client = H2Connection()
+        await protocol.initiate()
+        client.initiate_connection()
+        sent.clear()
+
+        headers = [
+            (":method", "GET"),
+            (":path", "/"),
+            (":authority", "hypercorn"),
+            (":scheme", "https"),
+        ]
+        s1 = client.get_next_available_stream_id()
+        client.send_headers(s1, headers, end_stream=True)
+        s3 = client.get_next_available_stream_id()
+        client.send_headers(s3, headers, end_stream=True)
+        client.reset_stream(s3, ErrorCodes.CANCEL)
+
+        await protocol.handle(RawData(data=client.data_to_send()))
+        assert not protocol.closed
+        assert set(protocol.streams.keys()) == {s1}
+
+        await protocol.handle(Closed())
+        send_task.cancel()
