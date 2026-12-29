@@ -14,16 +14,16 @@ header from `RFC 7239
 rare in practice with legacy proxies using a combination of
 ``X-Forwarded-For``, ``X-Forwarded-Proto`` and
 ``X-Forwarded-Host``. It is important that you chose the correct mode
-(legacy, or modern) based on the proxy you use.
+(modern, or legacy) based on the proxy you use.
 
-To use the proxy fix middleware behind a single legacy proxy simply
+To use the proxy fix middleware behind a single modern proxy simply
 wrap your app and serve the wrapped app,
 
 .. code-block:: python
 
     from hypercorn.middleware import ProxyFixMiddleware
 
-    fixed_app = ProxyFixMiddleware(app, mode="legacy", trusted_hops=1)
+    fixed_app = ProxyFixMiddleware(app, mode="modern", trusted_hops=1)
 
 .. warning::
 
@@ -40,8 +40,15 @@ trust.
 Some load balancers, such as those on GCP and AWS, set a single
 ``X-Forwarded-Proto`` (and ``X-Forwarded-Host``) value rather than one
 value per proxy, even when ``X-Forwarded-For`` has an entry for each
-proxy. For such setups set ``trusted_proto_hops`` and/or
-``trusted_host_hops`` to the number of values those headers carry,
-for example ``ProxyFixMiddleware(app, trusted_hops=2,
-trusted_proto_hops=1, trusted_host_hops=1)``. They default to
-``trusted_hops``.
+proxy. For such setups set ``for_hops``, ``proto_hops`` and/or
+``host_hops`` to the number of values those headers carry.
+
+To use the proxy fix middleware behind a legacy proxy that sets
+a single proto value, but has two hops for for,
+
+.. code-block:: python
+
+    from hypercorn.middleware import ProxyFixMiddleware
+
+    fixed_app = ProxyFixMiddleware(app, mode="legacy", for_hops=2, proto_hops=1)
+
