@@ -169,6 +169,7 @@ class HTTPStream:
                     else:
                         self.app_state = AppState.CLOSED
                         await self._send_closed()
+                        await self.app_put({"type": "http.disconnect"})
             case {"type": "http.response.early_hint"}, AppState.REQUEST, False:
                 message = cast(HTTPEarlyHintEvent, message)
                 if self.scope["http_version"] in EARLY_HINTS_VERSIONS:
@@ -240,6 +241,7 @@ class HTTPStream:
                     if not message.get("more_trailers", False):
                         self.app_state = AppState.CLOSED
                         await self._send_closed()
+                        await self.app_put({"type": "http.disconnect"})
                 else:
                     raise UnsupportedMessageError(message["type"], self.scope["http_version"])
             case {"type": "http.response.trailers"}, AppState.TRAILERS, False:
@@ -254,6 +256,7 @@ class HTTPStream:
                     if not message.get("more_trailers", False):
                         self.app_state = AppState.CLOSED
                         await self._send_closed()
+                        await self.app_put({"type": "http.disconnect"})
                 else:
                     raise UnsupportedMessageError(message["type"], self.scope["http_version"])
             case None, AppState.REQUEST, False:
