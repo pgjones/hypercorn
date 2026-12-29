@@ -7,7 +7,7 @@ from typing import Any
 import trio
 
 from .task_group import TaskGroup
-from .worker_context import TrioSingleTask, WorkerContext
+from .worker_context import WorkerContext
 from ..config import Config
 from ..events import Closed, Event, RawData, Updated
 from ..protocol import ProtocolWrapper
@@ -31,7 +31,8 @@ class TCPServer:
         self.context = context
         self.protocol: ProtocolWrapper
         self.send_lock = trio.Lock()
-        self.idle_task = TrioSingleTask()
+        self._idle = True
+        self._idle_scope: trio.CancelScope | None = None
         self.stream = stream
         self.state = state
 
@@ -58,7 +59,6 @@ class TCPServer:
             server = parse_socket_addr(socket.family, socket.getsockname())
 
             async with TaskGroup() as task_group:
-                self._task_group = task_group
                 self.protocol = ProtocolWrapper(
                     self.app,
                     self.config,
@@ -72,9 +72,12 @@ class TCPServer:
                     alpn_protocol,
                 )
                 await self.protocol.initiate()
-                await self.idle_task.restart(self._task_group, self._idle_timeout)
-                await self._read_data()
-                await self.idle_task.stop()
+                self._set_idle(True)
+                task_group.spawn(self._idle_timeout)
+                try:
+                    await self._read_data()
+                finally:
+                    self._stop_idle_timeout()
         except OSError:
             pass
         except BaseExceptionGroup as error:
@@ -103,10 +106,8 @@ class TCPServer:
                     except (trio.BrokenResourceError, trio.ClosedResourceError):
                         await self.protocol.handle(Closed())
             case Updated():
-                if event.idle:
-                    await self.idle_task.restart(self._task_group, self._idle_timeout)
-                else:
-                    await self.idle_task.stop()
+                if self._idle_scope is not None:
+                    self._set_idle(event.idle)
 
     async def _read_data(self) -> None:
         while True:
@@ -137,14 +138,33 @@ class TCPServer:
             # Or it is a SSL stream
             pass
         await self.stream.aclose()
-        await self.idle_task.stop()
+        self._stop_idle_timeout()
+
+    def _set_idle(self, idle: bool) -> None:
+        self._idle = idle
+        deadline = trio.current_time() + self.config.keep_alive_timeout if idle else inf
+        if self._idle_scope is None or self._idle_scope.cancel_called:
+            self._idle_scope = trio.CancelScope(deadline=deadline)
+        else:
+            self._idle_scope.deadline = deadline
+
+    def _stop_idle_timeout(self) -> None:
+        if self._idle_scope is not None:
+            self._idle_scope.cancel()
+            self._idle_scope = None
 
     async def _idle_timeout(self) -> None:
-        with trio.move_on_after(self.config.keep_alive_timeout):
-            await self.context.terminated.wait()
+        while self._idle_scope is not None:
+            with self._idle_scope as scope:
+                await self.context.terminated.wait()
 
-        with trio.CancelScope(shield=True):
-            await self._initiate_server_close()
+            # A request may have replaced the expired scope before this task resumed.
+            if self._idle_scope is not scope:
+                continue
+            self._idle_scope = None
+            if self._idle:
+                with trio.CancelScope(shield=True):
+                    await self._initiate_server_close()
 
     async def _initiate_server_close(self) -> None:
         await self.protocol.handle(Closed())
