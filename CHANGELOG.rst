@@ -1,3 +1,52 @@
+0.19.0 2026-12-29
+-----------------
+
+* Support Python 3.15 and drop 3.10, 3.11, 3.12
+* Remove HTTP/3 server push.
+* Support logging from the ASGI scope.
+* Switch to an eager task factory for asyncio.
+* Expand dispatcher middleware to support apps that don't support
+  lifespan.
+* Default to dropping headers containing _ for WSGI apps.
+* Raise ClientDisconnectedError as per ASGI 2.4.
+* Allow usage of PerMessageDeflate to be disabled.
+* Catch and report errors within Hypercorn.
+* Improve websocket.disconnect messages, supporting ASGI 2.5.
+* Merge multiple connection, websocket protocol and extension, headers.
+* Allow separate trusted hop counts for proto/host proxy headers.
+* Improve the close handling in the H3/QUIC protocols.
+* Bugfix accept mixed-case TE trailers tokens in HTTP streams.
+* Bugfix ensure the statsd-prefix is not overwritten using cli.
+* Bugfix prevent duplicate access logs.
+* Bugfix ensure graceful timeout on shutdown and that lifespan
+  tasks are cancelled.
+* Bugfix ensure the http/ws stream sends StreamClosed when complete.
+* Bugfix ensure that with early responses the request is still read.
+* Bugfix catch OSError for wider error coverage.
+* Bugfix WSGI header sending.
+* Bugfix reject ordinary connects over h2.
+* Bugfix split list headers accounting for quotes.
+* Bugfix require a http2-settings header to upgrade via h2c.
+* Bugfix handle large websocket frames better.
+* Bugfix support early HTTP/2 responses without crashing.
+* Bugfix check the :protocol for websocket h2/h3 requests.
+* Bugfix ensure non-zero exitcodes are returned if present.
+* Bugfix use SO_EXCLUSIVEADDRUSE rather than SO_REUSEADDR on Windows.
+* Bugfix add missing keyfile password usage to QUIC load_cert_file.
+* Bugfix resume a blocked HTTP/2 producer only once the buffer drains.
+* Bugfix clear the stream buffer's resume signal before waiting.
+* Bugfix Close the QUIC datagram transports on shutdown.
+* Bugfix Merge multiple connection, websocket protocol and extension,
+  headers.
+* Bugfix ensure HTTP/2 buffers are freed on reset/close.
+* Bugfix max requests jitter CLI mapping.
+* Bugfix stop HTTP/2 keep_alive_max_requests dropping the requests in flight
+* Bugfix allow Config.from_object on Config instances to work.
+* Bugfix close the QUIC datagram transports on shutdown.
+* Bugfix ensure HTTP/2 buffers are freed on reset/close.
+* Bugfix max requests jitter CLI mapping variable misnaming.
+* Bugfix stop HTTP/2 keep_alive_max_requests dropping the requests in flight.
+
 0.18.0 2025-11-08
 -----------------
 
