@@ -88,13 +88,30 @@ class H3Protocol:
             self.streams.pop(event.stream_id, None)
 
     async def _create_stream(self, request: HeadersReceived) -> None:
+        raw_path: bytes | None = None
+        protocol: bytes | None = None
         for name, value in request.headers:
             if name == b":method":
-                method = value.decode("ascii").upper()
+                method = value.upper()
             elif name == b":path":
                 raw_path = value
+            elif name == b":protocol":
+                protocol = value
 
-        if method == "CONNECT":
+        if method == b"CONNECT" and (raw_path is None or protocol != b"websocket"):
+            # Must be ordinary connect or non-websocket
+            self.connection.send_headers(
+                request.stream_id,
+                [
+                    (b":status", b"501"),
+                    (b"content-length", b"0"),
+                    *self.config.response_headers("h3"),
+                ],
+                end_stream=True,
+            )
+            await self.send()
+            return
+        elif method == b"CONNECT":
             self.streams[request.stream_id] = WSStream(
                 self.app,
                 self.config,
@@ -124,7 +141,7 @@ class H3Protocol:
                 stream_id=request.stream_id,
                 headers=filter_pseudo_headers(request.headers),
                 http_version="3",
-                method=method,
+                method=method.decode("latin-1"),
                 raw_path=raw_path,
                 state=self.state,
             )

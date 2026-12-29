@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, suppress
 from types import TracebackType
@@ -10,9 +9,7 @@ import trio
 
 from ..config import Config
 from ..typing import AppWrapper, ASGIReceiveCallable, ASGIReceiveEvent, ASGISendEvent, Scope
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
+from ..utils import ClientDisconnectedError
 
 
 async def _handle(
@@ -28,15 +25,16 @@ async def _handle(
         await app(scope, receive, send, sync_spawn, call_soon)
     except trio.Cancelled:
         raise
+    except ClientDisconnectedError:
+        pass
     except BaseExceptionGroup as error:
         _, other_errors = error.split(trio.Cancelled)
         if other_errors is not None:
-            await config.log.exception("Error in ASGI Framework")
-            await send(None)
+            await config.log.exception("An error has occurred within the ASGI Framework")
         else:
             raise
     except Exception:
-        await config.log.exception("Error in ASGI Framework")
+        await config.log.exception("An error has occurred within the ASGI Framework")
     finally:
         await send(None)
 

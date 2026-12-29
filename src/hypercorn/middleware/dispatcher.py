@@ -13,6 +13,8 @@ MAX_QUEUE_SIZE = 10
 class _DispatcherMiddleware:
     def __init__(self, mounts: dict[str, ASGIFramework]) -> None:
         self.mounts = mounts
+        self.startup_complete = {path: False for path in self.mounts}
+        self.shutdown_complete = {path: False for path in self.mounts}
 
     async def __call__(self, scope: Scope, receive: Callable, send: Callable) -> None:
         if scope["type"] == "lifespan":
@@ -35,18 +37,39 @@ class _DispatcherMiddleware:
     async def _handle_lifespan(self, scope: Scope, receive: Callable, send: Callable) -> None:
         pass
 
+    async def _lifespan_wrapper(
+        self, path: str, app: ASGIFramework, scope: Scope, receive: Callable, send: Callable
+    ) -> None:
+        try:
+            await app(scope, receive, send)
+        except Exception:
+            if self.startup_complete[path]:
+                raise
+            await send({"type": "lifespan.startup.complete"})
+            await send({"type": "lifespan.shutdown.complete"})
+
+    async def send(self, path: str, send: Callable, message: dict) -> None:
+        if message["type"] == "lifespan.startup.complete":
+            self.startup_complete[path] = True
+            if all(self.startup_complete.values()):
+                await send({"type": "lifespan.startup.complete"})
+        elif message["type"] == "lifespan.shutdown.complete":
+            self.shutdown_complete[path] = True
+            if all(self.shutdown_complete.values()):
+                await send({"type": "lifespan.shutdown.complete"})
+
 
 class AsyncioDispatcherMiddleware(_DispatcherMiddleware):
     async def _handle_lifespan(self, scope: Scope, receive: Callable, send: Callable) -> None:
         self.app_queues: dict[str, asyncio.Queue] = {
             path: asyncio.Queue(MAX_QUEUE_SIZE) for path in self.mounts
         }
-        self.startup_complete = {path: False for path in self.mounts}
-        self.shutdown_complete = {path: False for path in self.mounts}
 
         async with TaskGroup(asyncio.get_event_loop()) as task_group:
             for path, app in self.mounts.items():
                 task_group.spawn(
+                    self._lifespan_wrapper,
+                    path,
                     app,
                     scope,
                     self.app_queues[path].get,
@@ -60,16 +83,6 @@ class AsyncioDispatcherMiddleware(_DispatcherMiddleware):
                 if message["type"] == "lifespan.shutdown":
                     break
 
-    async def send(self, path: str, send: Callable, message: dict) -> None:
-        if message["type"] == "lifespan.startup.complete":
-            self.startup_complete[path] = True
-            if all(self.startup_complete.values()):
-                await send({"type": "lifespan.startup.complete"})
-        elif message["type"] == "lifespan.shutdown.complete":
-            self.shutdown_complete[path] = True
-            if all(self.shutdown_complete.values()):
-                await send({"type": "lifespan.shutdown.complete"})
-
 
 class TrioDispatcherMiddleware(_DispatcherMiddleware):
     async def _handle_lifespan(self, scope: Scope, receive: Callable, send: Callable) -> None:
@@ -78,12 +91,12 @@ class TrioDispatcherMiddleware(_DispatcherMiddleware):
         self.app_queues = {
             path: trio.open_memory_channel[ASGIReceiveEvent](MAX_QUEUE_SIZE) for path in self.mounts
         }
-        self.startup_complete = {path: False for path in self.mounts}
-        self.shutdown_complete = {path: False for path in self.mounts}
 
         async with trio.open_nursery() as nursery:
             for path, app in self.mounts.items():
                 nursery.start_soon(
+                    self._lifespan_wrapper,
+                    path,
                     app,
                     scope,
                     self.app_queues[path][1].receive,
@@ -96,16 +109,6 @@ class TrioDispatcherMiddleware(_DispatcherMiddleware):
                     await channels[0].send(message)
                 if message["type"] == "lifespan.shutdown":
                     break
-
-    async def send(self, path: str, send: Callable, message: dict) -> None:
-        if message["type"] == "lifespan.startup.complete":
-            self.startup_complete[path] = True
-            if all(self.startup_complete.values()):
-                await send({"type": "lifespan.startup.complete"})
-        elif message["type"] == "lifespan.shutdown.complete":
-            self.shutdown_complete[path] = True
-            if all(self.shutdown_complete.values()):
-                await send({"type": "lifespan.shutdown.complete"})
 
 
 DispatcherMiddleware = AsyncioDispatcherMiddleware  # Remove with version 0.11

@@ -9,14 +9,11 @@ from enum import Enum
 from importlib import import_module
 from multiprocessing.synchronize import Event as EventType
 from pathlib import Path
-from typing import Any, cast, Literal, TYPE_CHECKING
+from typing import Any, cast, Literal
 
 from .app_wrappers import ASGIWrapper, WSGIWrapper
 from .config import Config
 from .typing import AppWrapper, ASGIFramework, Framework, WSGIFramework
-
-if TYPE_CHECKING:
-    from .protocol.events import Request
 
 
 class ShutdownError(Exception):
@@ -24,6 +21,10 @@ class ShutdownError(Exception):
 
 
 class NoAppError(Exception):
+    pass
+
+
+class ClientDisconnectedError(OSError):
     pass
 
 
@@ -40,9 +41,21 @@ class LifespanFailureError(Exception):
         super().__init__(f"Lifespan failure in {stage}. '{message}'")
 
 
+class UnexpectedEventError(Exception):
+    def __init__(self, state: str, event_type: str) -> None:
+        super().__init__(f"Unexpected event type, {event_type} given the state {state}")
+
+
 class UnexpectedMessageError(Exception):
     def __init__(self, state: Enum, message_type: str) -> None:
         super().__init__(f"Unexpected message type, {message_type} given the state {state}")
+
+
+class UnsupportedMessageError(Exception):
+    def __init__(self, message_type: str, http_version: str) -> None:
+        super().__init__(
+            f"Unsupported message type, {message_type} given the http_version {http_version}"
+        )
 
 
 class FrameTooLargeError(Exception):
@@ -78,7 +91,9 @@ def filter_pseudo_headers(headers: list[tuple[bytes, bytes]]) -> list[tuple[byte
     return filtered_headers
 
 
-def load_application(path: str, wsgi_max_body_size: int) -> AppWrapper:
+def load_application(
+    path: str, wsgi_drop_underscore_headers: bool, wsgi_max_body_size: int
+) -> AppWrapper:
     mode: Literal["asgi", "wsgi"] | None = None
     if ":" not in path:
         module_name, app_name = path, "app"
@@ -107,18 +122,31 @@ def load_application(path: str, wsgi_max_body_size: int) -> AppWrapper:
     except NameError:
         raise NoAppError(f"Cannot load application from '{path}', application not found.")
     else:
-        return wrap_app(app, wsgi_max_body_size, mode)
+        return wrap_app(
+            app,
+            mode=mode,
+            wsgi_drop_underscore_headers=wsgi_drop_underscore_headers,
+            wsgi_max_body_size=wsgi_max_body_size,
+        )
 
 
 def wrap_app(
-    app: Framework, wsgi_max_body_size: int, mode: Literal["asgi", "wsgi"] | None
+    app: Framework,
+    *,
+    mode: Literal["asgi", "wsgi"] | None,
+    wsgi_drop_underscore_headers: bool,
+    wsgi_max_body_size: int,
 ) -> AppWrapper:
     if mode is None:
         mode = "asgi" if is_asgi(app) else "wsgi"
     if mode == "asgi":
         return ASGIWrapper(cast(ASGIFramework, app))
     else:
-        return WSGIWrapper(cast(WSGIFramework, app), wsgi_max_body_size)
+        return WSGIWrapper(
+            cast(WSGIFramework, app),
+            drop_underscore_headers=wsgi_drop_underscore_headers,
+            max_body_size=wsgi_max_body_size,
+        )
 
 
 def files_to_watch() -> dict[Path, float]:
@@ -188,14 +216,14 @@ def repr_socket_addr(family: int, address: tuple) -> str:
         return f"{address}"
 
 
-def valid_server_name(config: Config, request: Request) -> bool:
+def valid_server_name(config: Config, headers: list[tuple[bytes, bytes]]) -> bool:
     if len(config.server_names) == 0:
         return True
 
     host = ""
-    for name, value in request.headers:
+    for name, value in headers:
         if name.lower() == b"host":
-            host = value.decode()
+            host = value.decode("latin-1")
             break
     return host in config.server_names
 
@@ -206,3 +234,24 @@ def is_asgi(app: Any) -> bool:
     elif hasattr(app, "__call__"):
         return inspect.iscoroutinefunction(app.__call__)
     return False
+
+
+def split_list_header(header: bytes) -> list[bytes]:
+    parts = []
+    current = bytearray()
+    in_quotes = False
+
+    for char in header:
+        if char == ord('"'):
+            in_quotes = not in_quotes
+        elif char == ord(",") and not in_quotes:
+            parts.append(current)
+            current = bytearray()
+        else:
+            current.append(char)
+
+    if in_quotes:
+        return []
+
+    parts.append(current)
+    return [bytes(part).strip(b" \t") for part in parts]

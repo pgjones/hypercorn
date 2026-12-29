@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 from collections.abc import Callable
 from functools import partial
 from typing import Any
@@ -9,9 +8,6 @@ from typing import Any
 from ..config import Config
 from ..typing import AppWrapper, ASGIReceiveEvent, ASGISendEvent, LifespanScope, LifespanState
 from ..utils import LifespanFailureError, LifespanTimeoutError
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
 
 
 class UnexpectedMessageError(Exception):
@@ -91,7 +87,7 @@ class Lifespan:
         await self.app_queue.put({"type": "lifespan.startup"})
         try:
             await asyncio.wait_for(self.startup.wait(), timeout=self.config.startup_timeout)
-        except asyncio.TimeoutError as error:
+        except TimeoutError as error:
             raise LifespanTimeoutError("startup") from error
 
     async def wait_for_shutdown(self) -> None:
@@ -102,7 +98,7 @@ class Lifespan:
         await self.app_queue.put({"type": "lifespan.shutdown"})
         try:
             await asyncio.wait_for(self.shutdown.wait(), timeout=self.config.shutdown_timeout)
-        except asyncio.TimeoutError as error:
+        except TimeoutError as error:
             raise LifespanTimeoutError("shutdown") from error
 
     async def asgi_receive(self) -> ASGIReceiveEvent:

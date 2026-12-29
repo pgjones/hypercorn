@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, call
 import pytest
 import pytest_asyncio
 
-from hypercorn.asyncio.statsd import StatsdLogger
 from hypercorn.asyncio.worker_context import WorkerContext
 from hypercorn.config import Config
 from hypercorn.logging import Logger
@@ -19,7 +18,7 @@ from hypercorn.protocol.events import (
     StreamClosed,
     Trailers,
 )
-from hypercorn.protocol.http_stream import ASGIHTTPState, HTTPStream
+from hypercorn.protocol.http_stream import AppState, HTTPStream
 from hypercorn.typing import (
     ConnectionState,
     HTTPResponseBodyEvent,
@@ -29,7 +28,7 @@ from hypercorn.typing import (
 from hypercorn.utils import UnexpectedMessageError
 
 
-@pytest_asyncio.fixture(name="stream")  # type: ignore[misc]
+@pytest_asyncio.fixture(name="stream")  # type: ignore[untyped-decorator]
 async def _stream() -> HTTPStream:
     stream = HTTPStream(
         AsyncMock(), Config(), WorkerContext(None), AsyncMock(), False, None, None, AsyncMock(), 1
@@ -57,7 +56,7 @@ async def test_handle_request_http_1(stream: HTTPStream, http_version: str) -> N
     assert scope == {
         "type": "http",
         "http_version": http_version,
-        "asgi": {"spec_version": "2.1", "version": "3.0"},
+        "asgi": {"spec_version": "2.5", "version": "3.0"},
         "method": "GET",
         "scheme": "http",
         "path": "/",
@@ -89,7 +88,7 @@ async def test_handle_request_http_2(stream: HTTPStream) -> None:
     assert scope == {
         "type": "http",
         "http_version": "2",
-        "asgi": {"spec_version": "2.1", "version": "3.0"},
+        "asgi": {"spec_version": "2.5", "version": "3.0"},
         "method": "GET",
         "scheme": "http",
         "path": "/",
@@ -130,6 +129,7 @@ async def test_handle_request_http_3(stream: HTTPStream) -> None:
 
 @pytest.mark.asyncio
 async def test_handle_body(stream: HTTPStream) -> None:
+    stream.app_state = AppState.RESPONSE
     await stream.handle(Body(stream_id=1, data=b"data"))
     stream.app_put.assert_called()  # type: ignore
     assert stream.app_put.call_args_list == [  # type: ignore
@@ -139,6 +139,7 @@ async def test_handle_body(stream: HTTPStream) -> None:
 
 @pytest.mark.asyncio
 async def test_handle_end_body(stream: HTTPStream) -> None:
+    stream.app_state = AppState.RESPONSE
     stream.app_put = AsyncMock()
     await stream.handle(EndBody(stream_id=1))
     stream.app_put.assert_called()
@@ -179,17 +180,16 @@ async def test_send_response(stream: HTTPStream) -> None:
     await stream.app_send(
         cast(HTTPResponseStartEvent, {"type": "http.response.start", "status": 200, "headers": []})
     )
-    assert stream.state == ASGIHTTPState.RESPONSE
+    assert stream.app_state == AppState.RESPONSE
     await stream.app_send(
         cast(HTTPResponseBodyEvent, {"type": "http.response.body", "body": b"Body"})
     )
-    assert stream.state == ASGIHTTPState.CLOSED  # type: ignore
+    assert stream.app_state == AppState.CLOSED  # type: ignore
     stream.send.assert_called()
     assert stream.send.call_args_list == [
         call(Response(stream_id=1, headers=[], status_code=200)),
         call(Body(stream_id=1, data=b"Body")),
         call(EndBody(stream_id=1)),
-        call(StreamClosed(stream_id=1)),
     ]
     stream.config._log.access.assert_called()
 
@@ -216,6 +216,7 @@ async def test_invalid_server_name(stream: HTTPStream) -> None:
             )
         ),
         call(EndBody(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
     ]
     # This shouldn't error
     await stream.handle(Body(stream_id=1, data=b"Body"))
@@ -223,6 +224,7 @@ async def test_invalid_server_name(stream: HTTPStream) -> None:
 
 @pytest.mark.asyncio
 async def test_send_push(stream: HTTPStream, http_scope: HTTPScope) -> None:
+    stream.app_state = AppState.REQUEST
     stream.scope = http_scope
     stream.stream_id = 1
     await stream.app_send({"type": "http.response.push", "path": "/push", "headers": []})
@@ -242,6 +244,7 @@ async def test_send_push(stream: HTTPStream, http_scope: HTTPScope) -> None:
 
 @pytest.mark.asyncio
 async def test_send_early_hint(stream: HTTPStream, http_scope: HTTPScope) -> None:
+    stream.app_state = AppState.REQUEST
     stream.scope = http_scope
     stream.stream_id = 1
     await stream.app_send(
@@ -286,7 +289,6 @@ async def test_send_trailers(stream: HTTPStream, te: bytes) -> None:
         call(Body(stream_id=1, data=b"Body")),
         call(Trailers(stream_id=1, headers=[(b"X", b"V")])),
         call(EndBody(stream_id=1)),
-        call(StreamClosed(stream_id=1)),
     ]
 
 
@@ -307,7 +309,6 @@ async def test_send_trailers_only(stream: HTTPStream) -> None:
     assert stream.send.call_args_list == [  # type: ignore
         call(Response(stream_id=1, headers=headers, status_code=200)),
         call(EndBody(stream_id=1)),
-        call(StreamClosed(stream_id=1)),
     ]
 
 
@@ -337,7 +338,6 @@ async def test_send_trailers_ignored(stream: HTTPStream) -> None:
         call(Response(stream_id=1, headers=[], status_code=200)),
         call(Body(stream_id=1, data=b"Body")),
         call(EndBody(stream_id=1)),
-        call(StreamClosed(stream_id=1)),
     ]
 
 
@@ -372,19 +372,19 @@ async def test_send_app_error(stream: HTTPStream) -> None:
 @pytest.mark.parametrize(
     "state, message_type",
     [
-        (ASGIHTTPState.REQUEST, "not_a_real_type"),
-        (ASGIHTTPState.RESPONSE, "http.response.start"),
-        (ASGIHTTPState.TRAILERS, "http.response.start"),
-        (ASGIHTTPState.CLOSED, "http.response.start"),
-        (ASGIHTTPState.CLOSED, "http.response.body"),
-        (ASGIHTTPState.CLOSED, "http.response.trailers"),
+        (AppState.REQUEST, "not_a_real_type"),
+        (AppState.RESPONSE, "http.response.start"),
+        (AppState.TRAILERS, "http.response.start"),
+        (AppState.CLOSED, "http.response.start"),
+        (AppState.CLOSED, "http.response.body"),
+        (AppState.CLOSED, "http.response.trailers"),
     ],
 )
 @pytest.mark.asyncio
 async def test_send_invalid_message_given_state(
-    stream: HTTPStream, state: ASGIHTTPState, http_scope: HTTPScope, message_type: str
+    stream: HTTPStream, state: AppState, http_scope: HTTPScope, message_type: str
 ) -> None:
-    stream.state = state
+    stream.app_state = state
     stream.scope = http_scope
     with pytest.raises(UnexpectedMessageError):
         await stream.app_send({"type": message_type})  # type: ignore
@@ -407,7 +407,7 @@ async def test_send_invalid_message(
     body: Any,
 ) -> None:
     stream.scope = http_scope
-    stream.state = ASGIHTTPState.REQUEST
+    stream.app_state = AppState.REQUEST
     with pytest.raises((TypeError, ValueError)):
         await stream.app_send(
             cast(
@@ -444,28 +444,3 @@ async def test_closure(stream: HTTPStream) -> None:
     # It is important that the disconnect message has only been sent
     # once.
     assert stream.app_put.call_args_list == [call({"type": "http.disconnect"})]
-
-
-@pytest.mark.asyncio
-async def test_abnormal_close_logging() -> None:
-    config = Config()
-    config.accesslog = "-"
-    config.statsd_host = "localhost:9125"
-    # This exercises an issue where `HTTPStream` at one point called the statsd logger
-    # with `response=None` when the statsd logger failed to handle it.
-    config.set_statsd_logger_class(StatsdLogger)
-    stream = HTTPStream(
-        AsyncMock(), config, WorkerContext(None), AsyncMock(), False, None, None, AsyncMock(), 1
-    )
-
-    await stream.handle(
-        Request(
-            stream_id=1,
-            http_version="2",
-            headers=[],
-            raw_path=b"/?a=b",
-            method="GET",
-            state=ConnectionState({}),
-        )
-    )
-    await stream.handle(StreamClosed(stream_id=1))

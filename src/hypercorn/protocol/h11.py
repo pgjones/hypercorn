@@ -22,6 +22,7 @@ from .ws_stream import WSStream
 from ..config import Config
 from ..events import Closed, Event, RawData, Updated
 from ..typing import AppWrapper, ConnectionState, H11SendableEvent, TaskGroup, WorkerContext
+from ..utils import split_list_header
 
 STREAM_ID = 1
 
@@ -51,9 +52,9 @@ class H11WSConnection:
     # This class matches the h11 interface, and either passes data
     # through without altering it (for Data, EndData) or sends h11
     # events (Response, Body, EndBody).
-    our_state = None  # Prevents recycling the connection
+    our_state = h11.MUST_CLOSE  # Prevents recycling the connection
     they_are_waiting_for_100_continue = False
-    their_state = None
+    their_state = h11.MUST_CLOSE
     trailing_data = (b"", False)
 
     def __init__(self, h11_connection: h11.Connection) -> None:
@@ -111,44 +112,47 @@ class H11Protocol:
         pass
 
     async def handle(self, event: Event) -> None:
-        if isinstance(event, RawData):
-            self.connection.receive_data(event.data)
-            await self._handle_events()
-        elif isinstance(event, Closed):
-            if self.stream is not None:
-                await self._close_stream()
+        match event:
+            case RawData():
+                self.connection.receive_data(event.data)
+                await self._handle_events()
+            case Closed():
+                if self.stream is not None:
+                    await self._close_stream()
 
     async def stream_send(self, event: StreamEvent) -> None:
-        if isinstance(event, Response):
-            if event.status_code >= 200:
-                headers = list(chain(event.headers, self.config.response_headers("h11")))
-                if self.keep_alive_requests >= self.config.keep_alive_max_requests:
-                    headers.append((b"connection", b"close"))
-                await self._send_h11_event(
-                    h11.Response(
-                        headers=headers,
-                        status_code=event.status_code,
+        match event:
+            case Body():
+                await self._send_h11_event(h11.Data(data=event.data))
+            case Data():
+                await self.send(RawData(data=event.data))
+            case EndBody():
+                await self._send_h11_event(h11.EndOfMessage())
+            case EndData():
+                pass
+            case InformationalResponse():
+                pass  # Ignore for HTTP/1
+            case Response():
+                if event.status_code >= 200:
+                    headers = list(chain(event.headers, self.config.response_headers("h11")))
+                    if self.keep_alive_requests >= self.config.keep_alive_max_requests:
+                        headers.append((b"connection", b"close"))
+                    await self._send_h11_event(
+                        h11.Response(
+                            headers=headers,
+                            status_code=event.status_code,
+                        )
                     )
-                )
-            else:
-                await self._send_h11_event(
-                    h11.InformationalResponse(
-                        headers=list(chain(event.headers, self.config.response_headers("h11"))),
-                        status_code=event.status_code,
+                else:
+                    await self._send_h11_event(
+                        h11.InformationalResponse(
+                            headers=list(chain(event.headers, self.config.response_headers("h11"))),
+                            status_code=event.status_code,
+                        )
                     )
-                )
-        elif isinstance(event, InformationalResponse):
-            pass  # Ignore for HTTP/1
-        elif isinstance(event, Body):
-            await self._send_h11_event(h11.Data(data=event.data))
-        elif isinstance(event, EndBody):
-            await self._send_h11_event(h11.EndOfMessage())
-        elif isinstance(event, Data):
-            await self.send(RawData(data=event.data))
-        elif isinstance(event, EndData):
-            pass
-        elif isinstance(event, StreamClosed):
-            await self._maybe_recycle()
+            case StreamClosed():
+                await self._close_stream()
+                await self._maybe_recycle()
 
     async def _handle_events(self) -> None:
         while True:
@@ -176,29 +180,30 @@ class H11Protocol:
                     await self.can_read.wait()
                 elif isinstance(event, h11.ConnectionClosed) or event is h11.NEED_DATA:
                     break
+                elif isinstance(event, h11.EndOfMessage):
+                    if self.stream is not None:
+                        await self.stream.handle(EndBody(stream_id=STREAM_ID))
+                    await self._maybe_recycle()
                 elif self.stream is None:
-                    break
+                    continue
                 elif isinstance(event, h11.Data):
                     await self.stream.handle(Body(stream_id=STREAM_ID, data=event.data))
-                elif isinstance(event, h11.EndOfMessage):
-                    await self.stream.handle(EndBody(stream_id=STREAM_ID))
                 elif isinstance(event, Data):
                     # WebSocket pass through
                     await self.stream.handle(event)
 
     async def _create_stream(self, request: h11.Request) -> None:
         upgrade_value = ""
-        connection_value = ""
+        connection_tokens: set[bytes] = set()
         for name, value in request.headers:
             sanitised_name = name.decode("latin1").strip().lower()
             if sanitised_name == "upgrade":
                 upgrade_value = value.decode("latin1").strip()
             elif sanitised_name == "connection":
-                connection_value = value.decode("latin1").strip()
+                connection_tokens |= {token.lower() for token in split_list_header(value)}
 
-        connection_tokens = connection_value.lower().split(",")
         if (
-            any(token.strip() == "upgrade" for token in connection_tokens)
+            b"upgrade" in connection_tokens
             and upgrade_value.lower() == "websocket"
             and request.method.decode("ascii").upper() == "GET"
         ):
@@ -269,12 +274,10 @@ class H11Protocol:
         await self._send_h11_event(h11.EndOfMessage())
 
     async def _maybe_recycle(self) -> None:
-        await self._close_stream()
-        if (
-            not self.context.terminated.is_set()
-            and self.connection.our_state is h11.DONE
-            and self.connection.their_state is h11.DONE
-        ):
+        if self.context.terminated.is_set():
+            await self.can_read.set()
+            await self.send(Closed())
+        elif self.connection.our_state is h11.DONE and self.connection.their_state is h11.DONE:
             try:
                 self.connection.start_next_cycle()
             except h11.LocalProtocolError:
@@ -284,7 +287,10 @@ class H11Protocol:
                 self.scope = None
                 await self.can_read.set()
                 await self.send(Updated(idle=True))
-        else:
+        elif (
+            self.connection.our_state is h11.MUST_CLOSE
+            and self.connection.their_state is h11.MUST_CLOSE
+        ):
             await self.can_read.set()
             await self.send(Closed())
 
@@ -296,19 +302,30 @@ class H11Protocol:
     async def _check_protocol(self, event: h11.Request) -> None:
         upgrade_value = ""
         has_body = False
+        connection_tokens: set[bytes] = set()
+        settings_headers = 0
         for name, value in event.headers:
             sanitised_name = name.decode("latin1").strip().lower()
             if sanitised_name == "upgrade":
                 upgrade_value = value.decode("latin1").strip()
             elif sanitised_name in {"content-length", "transfer-encoding"}:
                 has_body = True
+            elif sanitised_name == "connection":
+                connection_tokens |= {token.lower() for token in split_list_header(value)}
+            elif sanitised_name == "http2-settings":
+                settings_headers += 1
 
         # h2c Upgrade requests with a body are a pain as the body must
         # be fully received in HTTP/1.1 before the upgrade response
         # and HTTP/2 takes over, so Hypercorn ignores the upgrade and
         # responds in HTTP/1.1. Use a preflight OPTIONS request to
         # initiate the upgrade if really required (or just use h2).
-        if upgrade_value.lower() == "h2c" and not has_body:
+        if (
+            upgrade_value.lower() == "h2c"
+            and not has_body
+            and settings_headers == 1
+            and {b"upgrade", b"http2-settings"} <= connection_tokens
+        ):
             await self._send_h11_event(
                 h11.InformationalResponse(
                     status_code=101,

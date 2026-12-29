@@ -4,9 +4,10 @@ import importlib
 import importlib.util
 import logging
 import os
+import platform
 import socket
 import stat
-import sys
+import tomllib
 import types
 import warnings
 from collections.abc import Mapping
@@ -23,11 +24,6 @@ from ssl import (
 from time import time
 from typing import Any
 from wsgiref.handlers import format_date_time
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 from .logging import Logger
 
@@ -108,10 +104,12 @@ class Config:
     user: int | None = None
     verify_flags: VerifyFlags | None = None
     verify_mode: VerifyMode | None = None
+    websocket_enable_per_message_deflate: bool = True
     websocket_max_message_size = 16 * 1024 * 1024 * BYTES
     websocket_ping_interval: float | None = None
     worker_class = "asyncio"
     workers = 1
+    wsgi_drop_underscore_headers = True
     wsgi_max_body_size = 16 * 1024 * 1024 * BYTES
 
     def set_cert_reqs(self, value: int) -> None:
@@ -259,7 +257,12 @@ class Config:
                         pass
                 binding = (host, port)
 
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if platform.system() == "Windows":
+                sock.setsockopt(
+                    socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1  # type: ignore[attr-defined]
+                )
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
             if bind.startswith("unix:"):
                 if self.umask is not None:
@@ -402,9 +405,18 @@ class Config:
                 module = importlib.import_module(path)
                 instance = getattr(module, config)
 
-        mapping = {
-            key: getattr(instance, key)
-            for key in dir(instance)
-            if not isinstance(getattr(instance, key), types.ModuleType) and not key.startswith("__")
-        }
+        mapping = {}
+        for key in dir(instance):
+            if key.startswith("__"):
+                continue
+            try:
+                value = getattr(instance, key)
+            except AttributeError:
+                # Skip write-only properties (e.g. the deprecated cert_reqs);
+                # they have no getter and cannot be round-tripped through
+                # from_mapping. See https://github.com/pgjones/hypercorn/issues/244.
+                continue
+            if isinstance(value, types.ModuleType):
+                continue
+            mapping[key] = value
         return cls.from_mapping(mapping)
