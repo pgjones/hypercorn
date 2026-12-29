@@ -26,11 +26,15 @@ StreamClosed event and delete the stream.
 Server disconnection
 --------------------
 
-In the normal course of actions a stream should send a EndBody or
-EndData followed by a StreamClosed event to indicate that the stream
-has finished and the connection can be closed. However if the
-application errors the stream may only be able to send a StreamClosed
-event.
+Once an HTTP response is complete, the application can receive
+``http.disconnect`` even if the connection is kept alive for another
+request. Any request messages already queued are delivered first.
+If the application sends trailers, the response is complete after the
+last trailers message.
+
+The HTTP stream sends EndBody when the response is complete and
+StreamClosed when the application returns. If the application errors
+the stream may only be able to send a StreamClosed event.
 
 The protocol only sends a Closed event to the server if the connection
 must be closed, e.g. HTTP/1 without keep alive or an error.

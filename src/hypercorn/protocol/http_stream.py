@@ -67,7 +67,8 @@ class HTTPStream:
         stream_id: int,
     ) -> None:
         self.app = app
-        self.app_put: Callable[[ASGIReceiveEvent], Awaitable[None]]
+        self.app_put: Callable[[ASGIReceiveEvent], Awaitable[None]] | None = None
+        self._response_complete = False
         self.app_state = AppState.OPEN
         self.client = client
         self.closed = False
@@ -132,6 +133,9 @@ class HTTPStream:
                     self.app_put = await self.task_group.spawn_app(
                         self.app, self.config, self.scope, self.app_send
                     )
+                    # An eager task may finish its response before spawn_app returns.
+                    if self._response_complete:
+                        await self.app_put({"type": "http.disconnect"})
                 else:
                     self.app_state = AppState.CLOSED
                     await self._send_error_response(404)
@@ -284,3 +288,7 @@ class HTTPStream:
     async def _send_closed(self) -> None:
         await self.send(EndBody(stream_id=self.stream_id))
         await self.config.log.access(self.scope, self.response, time() - self.start_time)
+        # The app can be waiting for disconnect before it returns and closes the stream.
+        self._response_complete = True
+        if self.app_put is not None:
+            await self.app_put({"type": "http.disconnect"})

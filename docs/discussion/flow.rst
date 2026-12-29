@@ -19,17 +19,17 @@ specified to close on response.
      H11/H2->>HTTPStream: EndBody
      HTTPStream->>App:  http.request[more_body=False]
      App->>HTTPStream: http.response.start
-     App->>HTTPStream: http.response.body
-     App->>HTTPStream: None
      HTTPStream->>H11/H2: Response
      H11/H2->>TCPServer: RawData
+     App->>HTTPStream: http.response.body
      HTTPStream->>H11/H2: Body
      H11/H2->>TCPServer: RawData
      HTTPStream->>H11/H2: EndBody
-     HTTPStream->>H11/H2: StreamClosed
      H11/H2->>TCPServer: RawData
-     H11/H2->>HTTPStream: StreamClosed
      HTTPStream->>App: http.disconnect
+     App->>HTTPStream: None
+     HTTPStream->>H11/H2: StreamClosed
+     H11/H2->>HTTPStream: StreamClosed
      H11/H2->>TCPServer: Closed
 
 

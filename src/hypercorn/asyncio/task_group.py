@@ -51,41 +51,24 @@ class TaskGroup:
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
     ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
         app_queue: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue(config.max_app_queue_size)
-        disconnected = False
-        writable: asyncio.Event | None = None
 
         async def receive() -> ASGIReceiveEvent:
-            """Drain queued request events before reporting a deferred disconnect."""
-            if disconnected and app_queue.empty():
+            """Deliver buffered events before reporting the HTTP disconnect."""
+            try:
+                return await app_queue.get()
+            except asyncio.QueueShutDown:
                 return {"type": "http.disconnect"}
-            message = await app_queue.get()
-            if writable is not None:
-                writable.set()
-            return message
 
         async def put(message: ASGIReceiveEvent) -> None:
-            """A final response must not wait for the sending app to free a slot."""
-            nonlocal disconnected, writable
-            if writable is None and not app_queue.full():
-                app_queue.put_nowait(message)
-                return
-
-            # A body producer may still be waiting even if a slot just opened.
+            """Let a response close its own input even if the app queue is full."""
             if message["type"] == "http.disconnect":
-                disconnected = True
-                if writable is not None:
-                    writable.set()
-                if not app_queue.full():
-                    app_queue.put_nowait(message)
-                return
-
-            while app_queue.full() and not disconnected:
-                if writable is None:
-                    writable = asyncio.Event()
-                writable.clear()
-                await writable.wait()
-            if not disconnected:
-                app_queue.put_nowait(message)
+                app_queue.shutdown()
+            else:
+                try:
+                    await app_queue.put(message)
+                except asyncio.QueueShutDown:
+                    # An early response can finish while the body producer is blocked.
+                    pass
 
         def _call_soon(func: Callable, *args: Any) -> Any:
             future = asyncio.run_coroutine_threadsafe(func(*args), self._loop)

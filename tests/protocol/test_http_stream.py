@@ -283,7 +283,9 @@ async def test_send_trailers(stream: HTTPStream, te: bytes) -> None:
     await stream.app_send(
         cast(HTTPResponseBodyEvent, {"type": "http.response.body", "body": b"Body"})
     )
+    stream.app_put.assert_not_called()  # type: ignore
     await stream.app_send({"type": "http.response.trailers", "headers": [(b"X", b"V")]})
+    stream.app_put.assert_awaited_once_with({"type": "http.disconnect"})  # type: ignore
     assert stream.send.call_args_list == [  # type: ignore
         call(Response(stream_id=1, headers=[], status_code=200)),
         call(Body(stream_id=1, data=b"Body")),

@@ -18,9 +18,9 @@ async def test_spawn_app(http_scope: HTTPScope) -> None:
     async def _echo_app(scope: Scope, receive: Callable, send: Callable) -> None:
         while True:
             message = await receive()
-            if message is None:
-                return
             await send(message)
+            if message["type"] == "http.disconnect":
+                return
 
     app_queue: asyncio.Queue = asyncio.Queue()
     async with TaskGroup(event_loop) as task_group:
@@ -29,7 +29,6 @@ async def test_spawn_app(http_scope: HTTPScope) -> None:
         )
         await put({"type": "http.disconnect"})
         assert (await app_queue.get()) == {"type": "http.disconnect"}
-        await put(None)
 
 
 @pytest.mark.asyncio
