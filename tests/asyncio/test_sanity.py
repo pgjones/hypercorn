@@ -202,9 +202,10 @@ async def test_http2_websocket() -> None:
     h2_client.send_headers(
         stream_id,
         [
+            (":authority", "hypercorn"),
             (":method", "CONNECT"),
             (":path", "/"),
-            (":authority", "hypercorn"),
+            (":protocol", "websocket"),
             (":scheme", "https"),
             ("sec-websocket-version", "13"),
         ],

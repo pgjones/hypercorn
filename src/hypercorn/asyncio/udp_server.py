@@ -36,7 +36,7 @@ class UDPServer(asyncio.DatagramProtocol):
     def connection_made(self, transport: asyncio.DatagramTransport) -> None:  # type: ignore
         self.transport = transport
 
-    def datagram_received(self, data: bytes, address: tuple[bytes, str]) -> None:  # type: ignore
+    def datagram_received(self, data: bytes, address: tuple[bytes, str]) -> None:
         try:
             self.protocol_queue.put_nowait(RawData(data=data, address=address))  # type: ignore
         except asyncio.QueueFull:

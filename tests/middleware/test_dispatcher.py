@@ -9,6 +9,10 @@ from hypercorn.middleware.dispatcher import AsyncioDispatcherMiddleware, TrioDis
 from hypercorn.typing import HTTPScope, Scope
 
 
+async def no_lifespan_framework(scope: Scope, receive: Callable, send: Callable) -> None:
+    raise Exception()
+
+
 @pytest.mark.asyncio
 async def test_dispatcher_middleware(http_scope: HTTPScope) -> None:
     class EchoFramework:
@@ -60,7 +64,11 @@ class ScopeFramework:
 @pytest.mark.asyncio
 async def test_asyncio_dispatcher_lifespan() -> None:
     app = AsyncioDispatcherMiddleware(
-        {"/apix": ScopeFramework("apix"), "/api": ScopeFramework("api")}
+        {
+            "/apix": ScopeFramework("apix"),
+            "/api": ScopeFramework("api"),
+            "/no": no_lifespan_framework,
+        }
     )
 
     sent_events = []
@@ -77,7 +85,13 @@ async def test_asyncio_dispatcher_lifespan() -> None:
 
 @pytest.mark.trio
 async def test_trio_dispatcher_lifespan() -> None:
-    app = TrioDispatcherMiddleware({"/apix": ScopeFramework("apix"), "/api": ScopeFramework("api")})
+    app = TrioDispatcherMiddleware(
+        {
+            "/apix": ScopeFramework("apix"),
+            "/api": ScopeFramework("api"),
+            "/no": no_lifespan_framework,
+        }
+    )
 
     sent_events = []
 

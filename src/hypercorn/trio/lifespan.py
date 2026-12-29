@@ -1,15 +1,10 @@
 from __future__ import annotations
 
-import sys
-
 import trio
 
 from ..config import Config
 from ..typing import AppWrapper, ASGIReceiveEvent, ASGISendEvent, LifespanScope, LifespanState
 from ..utils import LifespanFailureError, LifespanTimeoutError
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
 
 
 class UnexpectedMessageError(Exception):
@@ -90,7 +85,7 @@ class Lifespan:
             with trio.fail_after(self.config.shutdown_timeout):
                 await self.shutdown.wait()
         except trio.TooSlowError as error:
-            raise LifespanTimeoutError("startup") from error
+            raise LifespanTimeoutError("shutdown") from error
 
     async def asgi_receive(self) -> ASGIReceiveEvent:
         return await self.app_receive_channel.receive()

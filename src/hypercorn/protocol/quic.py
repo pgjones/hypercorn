@@ -51,7 +51,9 @@ class QuicProtocol:
         self.state = state
 
         self.quic_config = QuicConfiguration(alpn_protocols=H3_ALPN, is_client=False)
-        self.quic_config.load_cert_chain(certfile=config.certfile, keyfile=config.keyfile)
+        self.quic_config.load_cert_chain(
+            certfile=config.certfile, keyfile=config.keyfile, password=config.keyfile_password
+        )
 
     @property
     def idle(self) -> bool:

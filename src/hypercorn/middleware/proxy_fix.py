@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Literal
 
 from ..typing import ASGIFramework, Scope
+from ..utils import split_list_header
 
 
 class ProxyFixMiddleware:
@@ -12,10 +13,17 @@ class ProxyFixMiddleware:
         self,
         app: ASGIFramework,
         mode: Literal["legacy", "modern"] = "legacy",
+        *,
+        for_hops: int = 0,
+        host_hops: int = 0,
+        proto_hops: int = 0,
         trusted_hops: int = 1,
     ) -> None:
         self.app = app
         self.mode = mode
+        self.for_hops = for_hops
+        self.host_hops = host_hops
+        self.proto_hops = proto_hops
         self.trusted_hops = trusted_hops
 
     async def __call__(self, scope: Scope, receive: Callable, send: Callable) -> None:
@@ -41,9 +49,9 @@ class ProxyFixMiddleware:
                         scheme = part[6:].strip()
 
             else:
-                client = _get_trusted_value(b"x-forwarded-for", headers, self.trusted_hops)
-                scheme = _get_trusted_value(b"x-forwarded-proto", headers, self.trusted_hops)
-                host = _get_trusted_value(b"x-forwarded-host", headers, self.trusted_hops)
+                client = _get_trusted_value(b"x-forwarded-for", headers, self.for_hops)
+                host = _get_trusted_value(b"x-forwarded-host", headers, self.host_hops)
+                scheme = _get_trusted_value(b"x-forwarded-proto", headers, self.proto_hops)
 
             if client is not None:
                 scope["client"] = (client, 0)
@@ -69,10 +77,10 @@ def _get_trusted_value(
     if trusted_hops == 0:
         return None
 
-    values = []
+    values: list[str] = []
     for header_name, header_value in headers:
         if header_name.lower() == name:
-            values.extend([value.decode("latin1").strip() for value in header_value.split(b",")])
+            values.extend((value.decode("latin1") for value in split_list_header(header_value)))
 
     if len(values) >= trusted_hops:
         return values[-trusted_hops]

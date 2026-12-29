@@ -11,7 +11,7 @@ from hypercorn.typing import ConnectionState, HTTPScope
 @pytest.mark.asyncio
 async def test_proxy_fix_legacy() -> None:
     mock = AsyncMock()
-    app = ProxyFixMiddleware(mock)
+    app = ProxyFixMiddleware(mock, mode="legacy", for_hops=2, proto_hops=1, host_hops=1)
     scope: HTTPScope = {
         "type": "http",
         "asgi": {},
@@ -36,7 +36,7 @@ async def test_proxy_fix_legacy() -> None:
     await app(scope, None, None)
     mock.assert_called()
     scope = mock.call_args[0][0]
-    assert scope["client"] == ("127.0.0.2", 0)
+    assert scope["client"] == ("127.0.0.1", 0)
     assert scope["scheme"] == "https"
     host_headers = [h for h in scope["headers"] if h[0].lower() == b"host"]
     assert host_headers == [(b"host", b"example.com")]

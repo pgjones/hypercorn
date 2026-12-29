@@ -59,6 +59,9 @@ class MemoryWriter:
         self.is_closed = True
         self.data.put_nowait(b"")
 
+    def is_closing(self) -> bool:
+        return self.is_closed
+
     async def wait_closed(self) -> None:
         pass
 
