@@ -70,6 +70,7 @@ class H3Protocol:
                             )
                 case StopReceived():
                     await self._close_stream(event.stream_id)
+                    await self.send()
 
     async def stream_send(self, event: StreamEvent) -> None:
         match event:
@@ -94,7 +95,7 @@ class H3Protocol:
                 )
                 if idle and self.context.terminated.is_set():
                     self.connection.send_goaway()
-                    await self.send()
+                await self.send()
             case Trailers():
                 self.connection.send_headers(event.stream_id, event.headers)
                 await self.send()
@@ -163,8 +164,10 @@ class H3Protocol:
     async def close(self) -> None:
         for stream_id in list(self.streams):
             await self._close_stream(stream_id)
+        await self.send()
 
     async def _close_stream(self, stream_id: int) -> None:
         stream = self.streams.pop(stream_id, None)
+        self.connection.terminate_request(stream_id)
         if stream is not None:
             await stream.handle(StreamClosed(stream_id=stream_id))
