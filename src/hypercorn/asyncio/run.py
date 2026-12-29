@@ -10,6 +10,7 @@ from multiprocessing.synchronize import Event as EventType
 from os import getpid
 from random import randint
 from socket import socket
+from sys import version_info
 from typing import Any
 
 from .lifespan import Lifespan
@@ -79,7 +80,7 @@ async def worker_serve(
         try:
             async with asyncio.timeout(None) as server_timeout:
                 async with asyncio.TaskGroup() as server_task_group:
-                    servers = await _create_servers(
+                    servers, transports = await _create_servers(
                         app=app,
                         config=config,
                         context=context,
@@ -104,7 +105,13 @@ async def worker_serve(
 
                         for server in servers:
                             server.close()
-                            server.close_clients()
+                            try:
+                                server.close_clients()
+                            except AttributeError:
+                                pass  # uvloop doesn't support close_clients yet
+
+                        for transport in transports:
+                            transport.close()
 
                         server_timeout.reschedule(loop.time() + config.graceful_timeout)
 
@@ -125,7 +132,7 @@ async def _create_servers(
     loop: asyncio.AbstractEventLoop,
     sockets: Sockets | None,
     task_group: asyncio.TaskGroup,
-) -> list[asyncio.Server]:
+) -> tuple[list[asyncio.Server], list[asyncio.DatagramTransport]]:
     if sockets is None:
         sockets = config.create_sockets()
 
@@ -175,6 +182,7 @@ async def _create_servers(
         addr = repr_socket_addr(sock.family, sock.getsockname(), bind)
         await config.log.info(f"Running on http://{addr} (CTRL + C to quit)")
 
+    transports: list[asyncio.DatagramTransport] = []
     for sock, bind in zip(
         sockets.quic_sockets,
         binds_for_sockets(config.quic_bind, sockets.quic_sockets),
@@ -183,14 +191,15 @@ async def _create_servers(
         if config.workers > 1 and platform.system() == "Windows":
             sock = _share_socket(sock)
 
-        _, protocol = await loop.create_datagram_endpoint(
+        transport, protocol = await loop.create_datagram_endpoint(
             lambda: UDPServer(app, loop, config, context, lifespan_state), sock=sock
         )
+        transports.append(transport)
         task_group.create_task(protocol.run())
         addr = repr_socket_addr(sock.family, sock.getsockname(), bind)
         await config.log.info(f"Running on https://{addr}  (QUIC) (CTRL + C to quit)")
 
-    return servers
+    return servers, transports
 
 
 def asyncio_worker(
@@ -230,9 +239,14 @@ def uvloop_worker(
     if shutdown_event is not None:
         shutdown_trigger = partial(check_multiprocess_shutdown_event, shutdown_event, asyncio.sleep)
 
+    eager_tasks = True
+    if version_info < (3, 14):
+        eager_tasks = False
+
     _run(
         partial(worker_serve, app, config, sockets=sockets),
         debug=config.debug,
+        eager_tasks=eager_tasks,
         shutdown_trigger=shutdown_trigger,
         loop_factory=uvloop.new_event_loop,
     )
@@ -242,13 +256,15 @@ def _run(
     main: Callable,
     *,
     debug: bool = False,
+    eager_tasks: bool = True,
     shutdown_trigger: Callable[..., Awaitable[None]] | None = None,
     loop_factory: Callable[[], asyncio.AbstractEventLoop] | None = None,
 ) -> None:
     with asyncio.Runner(debug=debug, loop_factory=loop_factory) as runner:
         runner.get_loop().set_exception_handler(_exception_handler)
-        # With Python 3.16 use eager_tasks argument to Runner
-        runner.get_loop().set_task_factory(asyncio.eager_task_factory)
+        if eager_tasks:
+            # With Python 3.16 use eager_tasks argument to Runner
+            runner.get_loop().set_task_factory(asyncio.eager_task_factory)
         runner.run(main(shutdown_trigger=shutdown_trigger))
 
 

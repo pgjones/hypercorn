@@ -78,7 +78,7 @@ class Logger:
                 dictConfig(config.logconfig_dict)
 
     async def access(
-        self, request: WWWScope, response: ResponseSummary, request_time: float
+        self, request: WWWScope, response: ResponseSummary | None, request_time: float
     ) -> None:
         if self.access_logger is not None:
             self.access_logger.info(

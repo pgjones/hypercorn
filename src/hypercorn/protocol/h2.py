@@ -28,7 +28,7 @@ from ..typing import AppWrapper, ConnectionState, Event as IOEvent, TaskGroup, W
 from ..utils import filter_pseudo_headers
 
 BUFFER_HIGH_WATER = 2 * 2**14  # Twice the default max frame size (two frames worth)
-BUFFER_LOW_WATER = BUFFER_HIGH_WATER / 2
+BUFFER_LOW_WATER = BUFFER_HIGH_WATER // 2
 
 
 class BufferCompleteError(Exception):
@@ -64,14 +64,14 @@ class StreamBuffer:
         self.buffer.extend(data)
         await self._is_empty.clear()
         if len(self.buffer) >= BUFFER_HIGH_WATER:
-            await self._paused.wait()
             await self._paused.clear()
+            await self._paused.wait()
 
     async def pop(self, max_length: int) -> bytes:
         length = min(len(self.buffer), max_length)
         data = bytes(self.buffer[:length])
         del self.buffer[:length]
-        if len(data) < BUFFER_LOW_WATER:
+        if len(self.buffer) < BUFFER_LOW_WATER:
             await self._paused.set()
         if len(self.buffer) == 0:
             await self._is_empty.set()
@@ -175,62 +175,62 @@ class H2Protocol:
         except (h2.exceptions.StreamClosedError, KeyError, h2.exceptions.ProtocolError):
             # Stream or connection has closed whilst waiting to send
             # data, not a problem - just force close it.
-            await self.stream_buffers[stream_id].close()
-            del self.stream_buffers[stream_id]
-            self.priority.remove_stream(stream_id)
+            await self._close_stream_buffer(stream_id)
 
     async def handle(self, event: Event) -> None:
-        if isinstance(event, RawData):
-            try:
-                events = self.connection.receive_data(event.data)
-            except h2.exceptions.ProtocolError:
-                await self._flush()
-                await self.send(Closed())
-            else:
-                await self._handle_events(events)
-        elif isinstance(event, Closed):
-            self.closed = True
-            stream_ids = list(self.streams.keys())
-            for stream_id in stream_ids:
-                await self._close_stream(stream_id)
-            await self.has_data.set()
+        match event:
+            case Closed():
+                await self._close()
+            case RawData():
+                try:
+                    events = self.connection.receive_data(event.data)
+                except h2.exceptions.ProtocolError:
+                    await self._flush()
+                    await self._close()
+                    await self.send(Closed())
+                else:
+                    await self._handle_events(events)
 
     async def stream_send(self, event: StreamEvent) -> None:
         try:
-            if isinstance(event, (InformationalResponse, Response)):
-                self.connection.send_headers(
-                    event.stream_id,
-                    [(b":status", b"%d" % event.status_code)]
-                    + event.headers
-                    + self.config.response_headers("h2"),
-                )
-                await self._flush()
-            elif isinstance(event, (Body, Data)):
-                self.priority.unblock(event.stream_id)
-                await self.has_data.set()
-                await self.stream_buffers[event.stream_id].push(event.data)
-            elif isinstance(event, (EndBody, EndData)):
-                self.stream_buffers[event.stream_id].set_complete()
-                self.priority.unblock(event.stream_id)
-                await self.has_data.set()
-                await self.stream_buffers[event.stream_id].drain()
-            elif isinstance(event, Trailers):
-                self.priority.unblock(event.stream_id)
-                await self.has_data.set()
-                await self.stream_buffers[event.stream_id].drain()
-                self.connection.send_headers(event.stream_id, event.headers, end_stream=True)
-                await self._flush()
-            elif isinstance(event, StreamClosed):
-                await self._close_stream(event.stream_id)
-                idle = len(self.streams) == 0 or all(
-                    stream.idle for stream in self.streams.values()
-                )
-                if idle and self.context.terminated.is_set():
-                    self.connection.close_connection()
+            match event:
+                case Body() | Data():
+                    self.priority.unblock(event.stream_id)
+                    await self.has_data.set()
+                    await self.stream_buffers[event.stream_id].push(event.data)
+                case EndBody() | EndData():
+                    self.stream_buffers[event.stream_id].set_complete()
+                    self.priority.unblock(event.stream_id)
+                    await self.has_data.set()
+                    await self.stream_buffers[event.stream_id].drain()
+                case Request():
+                    await self._create_server_push(event.stream_id, event.raw_path, event.headers)
+                case InformationalResponse() | Response():
+                    self.connection.send_headers(
+                        event.stream_id,
+                        [(b":status", b"%d" % event.status_code)]
+                        + event.headers
+                        + self.config.response_headers("h2"),
+                    )
                     await self._flush()
-                await self.send(Updated(idle=idle))
-            elif isinstance(event, Request):
-                await self._create_server_push(event.stream_id, event.raw_path, event.headers)
+                case Trailers():
+                    self.priority.unblock(event.stream_id)
+                    await self.has_data.set()
+                    await self.stream_buffers[event.stream_id].drain()
+                    self.connection.send_headers(event.stream_id, event.headers, end_stream=True)
+                    await self._flush()
+                case StreamClosed():
+                    await self._close_stream(event.stream_id)
+                    idle = len(self.streams) == 0 or all(
+                        stream.idle for stream in self.streams.values()
+                    )
+                    await self.send(Updated(idle=idle))
+                    if idle and (
+                        self.context.terminated.is_set()
+                        or self.keep_alive_requests >= self.config.keep_alive_max_requests
+                    ):
+                        await self._close()
+                        await self.send(Closed())
         except (
             BufferCompleteError,
             KeyError,
@@ -254,7 +254,9 @@ class H2Protocol:
                     await self.send(Updated(idle=False))
 
                 if self.keep_alive_requests >= self.config.keep_alive_max_requests:
-                    self.connection.close_connection()
+                    self.connection.update_settings(
+                        {h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS: 0}
+                    )
             elif isinstance(event, h2.events.DataReceived):
                 if event.stream_id in self.streams:  # Not present if response already sent
                     await self.streams[event.stream_id].handle(
@@ -267,6 +269,7 @@ class H2Protocol:
                 if event.stream_id in self.streams:  # Not present if response already sent
                     await self.streams[event.stream_id].handle(EndBody(stream_id=event.stream_id))
             elif isinstance(event, h2.events.StreamReset):
+                await self._close_stream_buffer(event.stream_id)
                 await self._close_stream(event.stream_id)
                 await self._window_updated(event.stream_id)
             elif isinstance(event, h2.events.WindowUpdated):
@@ -277,6 +280,7 @@ class H2Protocol:
                 if h2.settings.SettingCodes.INITIAL_WINDOW_SIZE in event.changed_settings:
                     await self._window_updated(None)
             elif isinstance(event, h2.events.ConnectionTerminated):
+                await self._close()
                 await self.send(Closed())
         await self._flush()
 
@@ -398,8 +402,27 @@ class H2Protocol:
             await self.streams[event.stream_id].handle(EndBody(stream_id=event.stream_id))
             self.keep_alive_requests += 1
 
+    async def _close_stream_buffer(self, stream_id: int) -> None:
+        buffer = self.stream_buffers.pop(stream_id, None)
+        if buffer is not None:
+            await buffer.close()
+        try:
+            self.priority.remove_stream(stream_id)
+        except priority.MissingStreamError:
+            pass
+
     async def _close_stream(self, stream_id: int) -> None:
         if stream_id in self.streams:
             stream = self.streams.pop(stream_id)
             await stream.handle(StreamClosed(stream_id=stream_id))
             await self.has_data.set()
+
+    async def _close(self) -> None:
+        self.closed = True
+        self.connection.close_connection()
+        stream_ids = list(dict.fromkeys([*self.streams.keys(), *self.stream_buffers.keys()]))
+        for stream_id in stream_ids:
+            await self._close_stream_buffer(stream_id)
+            await self._close_stream(stream_id)
+        await self.has_data.set()
+        await self._flush()

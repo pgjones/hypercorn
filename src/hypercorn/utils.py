@@ -11,14 +11,11 @@ from enum import Enum
 from importlib import import_module
 from multiprocessing.synchronize import Event as EventType
 from pathlib import Path
-from typing import Any, cast, Literal, TYPE_CHECKING
+from typing import Any, cast, Literal
 
 from .app_wrappers import ASGIWrapper, WSGIWrapper
 from .config import Config
 from .typing import AppWrapper, ASGIFramework, Framework, WSGIFramework
-
-if TYPE_CHECKING:
-    from .protocol.events import Request
 
 
 class ShutdownError(Exception):
@@ -46,9 +43,21 @@ class LifespanFailureError(Exception):
         super().__init__(f"Lifespan failure in {stage}. '{message}'")
 
 
+class UnexpectedEventError(Exception):
+    def __init__(self, state: str, event_type: str) -> None:
+        super().__init__(f"Unexpected event type, {event_type} given the state {state}")
+
+
 class UnexpectedMessageError(Exception):
     def __init__(self, state: Enum, message_type: str) -> None:
         super().__init__(f"Unexpected message type, {message_type} given the state {state}")
+
+
+class UnsupportedMessageError(Exception):
+    def __init__(self, message_type: str, http_version: str) -> None:
+        super().__init__(
+            f"Unsupported message type, {message_type} given the http_version {http_version}"
+        )
 
 
 class FrameTooLargeError(Exception):
@@ -255,12 +264,12 @@ def binds_for_sockets(binds: list[str], sockets: list) -> list[str | None]:
     return [None] * len(sockets)
 
 
-def valid_server_name(config: Config, request: Request) -> bool:
+def valid_server_name(config: Config, headers: list[tuple[bytes, bytes]]) -> bool:
     if len(config.server_names) == 0:
         return True
 
     host = ""
-    for name, value in request.headers:
+    for name, value in headers:
         if name.lower() == b"host":
             host = value.decode("latin-1")
             break

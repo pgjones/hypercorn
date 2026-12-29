@@ -13,7 +13,7 @@ server based on the sans-io hyper, `h11
 <https://github.com/python-hyper/hyper-h2>`_, and `wsproto
 <https://github.com/python-hyper/wsproto>`_ libraries and inspired by
 Gunicorn. Hypercorn supports HTTP/1, HTTP/2, WebSockets (over HTTP/1
-and HTTP/2), ASGI/2, and ASGI/3 specifications. Hypercorn can utilise
+and HTTP/2), ASGI, and WSGI specifications. Hypercorn can utilise
 asyncio, uvloop, or trio worker types.
 
 Hypercorn was initially part of `Quart

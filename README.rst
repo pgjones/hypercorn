@@ -20,8 +20,7 @@ Hypercorn can optionally serve the current draft of the HTTP/3
 specification using the `aioquic
 <https://github.com/aiortc/aioquic/>`_ library. To enable this install
 the ``h3`` optional extra, ``pip install hypercorn[h3]`` and then
-choose a quic binding e.g. ``hypercorn --quic-bind localhost:4433
-...``.
+choose a quic binding e.g. ``hypercorn --quic-bind localhost:4433 ...``.
 
 Hypercorn was initially part of `Quart
 <https://github.com/pgjones/quart>`_ before being separated out into a
