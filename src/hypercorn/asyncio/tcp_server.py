@@ -71,6 +71,7 @@ class TCPServer:
                 await self.protocol.initiate()
                 await self.idle_task.restart(task_group, self._idle_timeout)
                 await self._read_data()
+                await self.idle_task.stop()
         except OSError:
             pass
         except BaseExceptionGroup as error:
