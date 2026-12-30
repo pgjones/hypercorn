@@ -20,6 +20,7 @@ specified to close on response.
      HTTPStream->>App:  http.request[more_body=False]
      App->>HTTPStream: http.response.start
      App->>HTTPStream: http.response.body
+     HTTPStream->>App: http.disconnect
      App->>HTTPStream: None
      HTTPStream->>H11/H2: Response
      H11/H2->>TCPServer: RawData
@@ -29,7 +30,6 @@ specified to close on response.
      HTTPStream->>H11/H2: StreamClosed
      H11/H2->>TCPServer: RawData
      H11/H2->>HTTPStream: StreamClosed
-     HTTPStream->>App: http.disconnect
      H11/H2->>TCPServer: Closed
 
 
