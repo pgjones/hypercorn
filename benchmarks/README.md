@@ -47,6 +47,8 @@ Check CPU usage on both processes, particularly for downloads where the client c
 Each line of output is one JSON object with the server Python version, GIL state and separate `warmup` and `measurement` results.
 Each round opens fresh connections to the same server and reuses them across both phases.
 A client finishes its current cycle before the phase ends.
+The reported elapsed time includes completion of those outstanding requests.
+The probe has its own samples and does not contribute to the request count or latency percentiles.
 Use the following fields under `measurement`.
 
 - `requests_per_s` uses actual elapsed time and excludes the probe.

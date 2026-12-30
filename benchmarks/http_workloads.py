@@ -24,7 +24,6 @@ TIMEOUT_SECONDS = 30
 BLOCK = bytes(range(256)) * (CHUNK_BYTES // 256)
 DATA = BLOCK * CHUNKS
 DOCUMENT = json.dumps({"values": list(range(512))}).encode()
-CLASSES = ("get", "head", "post", "download", "upload")
 MIX = ("get", "post", "head", "get", "download", "get", "post", "upload")
 Summary = dict[str, float]
 Connection = tuple[asyncio.StreamReader, asyncio.StreamWriter]
@@ -135,55 +134,64 @@ def summarize(samples: list[float], elapsed: float) -> Summary:
     return stats
 
 
+async def measure_phase(
+    clients: list[Connection], cycle: tuple[str, ...], seconds: float
+) -> Summary:
+    """Collect one independent sample on the existing connections."""
+    groups: dict[str, list[float]] = defaultdict(list)
+    checks: list[float] = []
+    connections = len(clients) - 1
+
+    async def drive(index: int) -> None:
+        """Finish whole cycles, staggering which operation each client starts with."""
+        operations = cycle[index % len(cycle) :] + cycle[: index % len(cycle)]
+        while True:
+            for kind in operations:
+                groups[kind].append(await exchange(clients[index], REQUESTS[kind]))
+            if perf_counter() >= end:
+                return
+
+    async def probe() -> None:
+        """Measure a low-rate independent small request under load."""
+        while True:
+            checks.append(await exchange(clients[-1], REQUESTS["get"]))
+            if perf_counter() + PROBE_INTERVAL_SECONDS >= end:
+                return
+            await asyncio.sleep(PROBE_INTERVAL_SECONDS)
+
+    start = perf_counter()
+    end = start + seconds
+    async with asyncio.TaskGroup() as group:
+        group.create_task(probe())
+        for index in range(connections):
+            group.create_task(drive(index))
+    elapsed = perf_counter() - start
+    summary = summarize([ms for times in groups.values() for ms in times], elapsed)
+    groups["check"] = checks
+    for name, times in groups.items():
+        for key, value in summarize(times, elapsed).items():
+            summary[f"{name}_{key}"] = value
+    summary["elapsed_s"] = elapsed
+    return summary
+
+
 async def measure(
     port: int, connections: int, warmup: float, duration: float, workload: str
 ) -> dict[str, Summary]:
     """Reuse the same sockets, keeping warmup and measured samples separate."""
     cycle = MIX if workload == "mixed" else (workload,)
-    results = {}
     async with AsyncExitStack() as stack:
         clients = []
         for _ in range(connections + 1):
-            client = await asyncio.open_connection("127.0.0.1", port)
-            stack.push_async_callback(client[1].wait_closed)
-            stack.callback(client[1].close)
-            clients.append(client)
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            stack.push_async_callback(writer.wait_closed)
+            stack.callback(writer.close)
+            clients.append((reader, writer))
 
-        async def drive(index: int, end: float) -> None:
-            """Finish whole cycles, staggering which operation each client starts with."""
-            operations = cycle[index % len(cycle) :] + cycle[: index % len(cycle)]
-            while True:
-                for kind in operations:
-                    groups[kind].append(await exchange(clients[index], REQUESTS[kind]))
-                if perf_counter() >= end:
-                    return
-
-        async def probe(end: float) -> None:
-            """Measure a low-rate independent small request under load."""
-            while True:
-                checks.append(await exchange(clients[-1], REQUESTS["get"]))
-                if perf_counter() + PROBE_INTERVAL_SECONDS >= end:
-                    return
-                await asyncio.sleep(PROBE_INTERVAL_SECONDS)
-
-        for phase, seconds in (("warmup", warmup), ("measurement", duration)):
-            groups: dict[str, list[float]] = defaultdict(list)
-            checks: list[float] = []
-            start = perf_counter()
-            end = start + seconds
-            async with asyncio.TaskGroup() as group:
-                group.create_task(probe(end))
-                for index in range(connections):
-                    group.create_task(drive(index, end))
-            elapsed = perf_counter() - start
-            summary = summarize([ms for group in groups.values() for ms in group], elapsed)
-            groups["check"] = checks
-            for name, times in groups.items():
-                for key, value in summarize(times, elapsed).items():
-                    summary[f"{name}_{key}"] = value
-            summary["elapsed_s"] = elapsed
-            results[phase] = summary
-    return results
+        return {
+            "warmup": await measure_phase(clients, cycle, warmup),
+            "measurement": await measure_phase(clients, cycle, duration),
+        }
 
 
 class LocalConfig(Config):
@@ -279,7 +287,7 @@ def main() -> None:
     """Select one load profile and event loop."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=["asyncio", "trio"], default="asyncio")
-    parser.add_argument("--workload", choices=(*CLASSES, "mixed"), default="mixed")
+    parser.add_argument("--workload", choices=(*REQUESTS, "mixed"), default="mixed")
     parser.add_argument("--connections", type=int, default=16)
     parser.add_argument("--warmup", type=float, default=1)
     parser.add_argument("--seconds", type=float, default=5)
