@@ -299,13 +299,11 @@ class WSStream:
             case {"type": "websocket.close"}, AppState.CONNECTED, False:
                 message = cast(WebsocketCloseEvent, message)
                 self.app_state = AppState.CLOSED
-                await self._send_wsproto_event(
-                    CloseConnection(
-                        code=int(message.get("code", CloseReason.NORMAL_CLOSURE)),
-                        reason=message.get("reason"),
-                    )
-                )
+                code = int(message.get("code", CloseReason.NORMAL_CLOSURE))
+                reason = message.get("reason")
+                await self._send_wsproto_event(CloseConnection(code=code, reason=reason))
                 await self.send(EndData(stream_id=self.stream_id))
+                await self.app_put({"type": "websocket.disconnect", "code": code, "reason": reason})
             case {"type": "websocket.http.response.body"}, AppState.RESPONSE, False:
                 message = cast(WebsocketResponseBodyEvent, message)
                 if (
