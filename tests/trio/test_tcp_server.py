@@ -29,12 +29,13 @@ async def test_read_timeout(
     await trio.testing.wait_all_tasks_blocked()
     autojump_clock.jump(2)
     await trio.testing.wait_all_tasks_blocked()
-    if timeout:
+    if timeout is not None and timeout > 0:
         with trio.fail_after(1):
             assert await client.receive_some(1024) == b""
     else:
         await client.send_all(b"Host: hypercorn\r\n\r\n")
-        assert (await client.receive_some(1024)).startswith(b"HTTP/1.1 200 ")
+        with trio.fail_after(1):
+            assert (await client.receive_some(1024)).startswith(b"HTTP/1.1 200 ")
         await client.send_eof()
 
 
