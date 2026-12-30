@@ -1,3 +1,9 @@
+0.19.1 2026-12-29
+-----------------
+
+* Bugfix ensure that apps receive disconnect messages on completion.
+* Bugfix strip the part when matching in proxy fix.
+
 0.19.0 2026-12-29
 -----------------
 

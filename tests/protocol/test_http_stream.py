@@ -185,6 +185,8 @@ async def test_send_response(stream: HTTPStream) -> None:
         cast(HTTPResponseBodyEvent, {"type": "http.response.body", "body": b"Body"})
     )
     assert stream.app_state == AppState.CLOSED  # type: ignore
+    assert stream.app_put.call_args_list == [call({"type": "http.disconnect"})]
+    stream.app_put.reset_mock()
     stream.send.assert_called()
     assert stream.send.call_args_list == [
         call(Response(stream_id=1, headers=[], status_code=200)),
@@ -192,6 +194,8 @@ async def test_send_response(stream: HTTPStream) -> None:
         call(EndBody(stream_id=1)),
     ]
     stream.config._log.access.assert_called()
+    await stream.handle(StreamClosed(stream_id=1))
+    assert stream.app_put.call_args_list == []
 
 
 @pytest.mark.asyncio

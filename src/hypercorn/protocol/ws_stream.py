@@ -321,6 +321,9 @@ class WSStream:
                 if not message.get("more_body", False):
                     self.app_state = AppState.CLOSED
                     await self._send_closed()
+                    await self.app_put(
+                        {"type": "websocket.disconnect", "code": 1005, "reason": None}
+                    )
             case {"type": "websocket.http.response.start"}, AppState.HANDSHAKE, False:
                 message = cast(WebsocketResponseStartEvent, message)
                 self.app_state = AppState.RESPONSE
