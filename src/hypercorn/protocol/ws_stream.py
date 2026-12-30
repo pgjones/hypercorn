@@ -272,7 +272,7 @@ class WSStream:
             case StreamClosed(), AppState.CONNECTED | AppState.HANDSHAKE | AppState.RESPONSE:
                 self.app_state = AppState.CLOSED
                 self.closed = True
-                if self.connection.state != ConnectionState.CLOSED:
+                if self.connection is not None and self.connection.state != ConnectionState.CLOSED:
                     await self.app_put(
                         {
                             "type": "websocket.disconnect",
