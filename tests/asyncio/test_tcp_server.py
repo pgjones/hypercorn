@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -29,6 +30,50 @@ async def test_completes_on_closed() -> None:
     await server.run()
     # Key is that this line is reached, rather than the above line
     # hanging.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [ConnectionResetError, OSError, TimeoutError])
+async def test_completes_on_read_error(error: type[OSError]) -> None:
+    reader = AsyncMock(spec=asyncio.StreamReader)
+    reader.read.side_effect = [
+        b"POST / HTTP/1.1\r\nHost: hypercorn\r\nContent-Length: 10\r\n\r\n",
+        error,
+    ]
+    writer = MemoryWriter()
+    server = TCPServer(
+        ASGIWrapper(echo_framework),
+        asyncio.get_running_loop(),
+        Config(),
+        WorkerContext(None),
+        {},
+        reader,
+        writer,  # type: ignore
+    )
+    await asyncio.wait_for(server.run(), timeout=1)
+    assert writer.is_closed
+
+
+@pytest.mark.asyncio
+async def test_http2_reset_during_close() -> None:
+    reader = AsyncMock(spec=asyncio.StreamReader)
+    reader.read.side_effect = ConnectionResetError
+    writer = MemoryWriter(http2=True)
+    # The initial settings are sent, but the GOAWAY after the read error fails.
+    drain = AsyncMock(side_effect=[None, ConnectionResetError])
+    writer.drain = drain  # type: ignore[method-assign]
+    server = TCPServer(
+        ASGIWrapper(echo_framework),
+        asyncio.get_running_loop(),
+        Config(),
+        WorkerContext(None),
+        {},
+        reader,
+        writer,  # type: ignore
+    )
+    await asyncio.wait_for(server.run(), timeout=1)
+    assert drain.await_count == 2
+    assert writer.is_closed
 
 
 @pytest.mark.asyncio

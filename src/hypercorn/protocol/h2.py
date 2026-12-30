@@ -418,6 +418,9 @@ class H2Protocol:
             await self.has_data.set()
 
     async def _close(self) -> None:
+        if self.closed:
+            return
+
         self.closed = True
         self.connection.close_connection()
         stream_ids = list(dict.fromkeys([*self.streams.keys(), *self.stream_buffers.keys()]))
