@@ -117,6 +117,29 @@ def test_access_log_scope_atoms(http_scope: HTTPScope, response: ResponseSummary
     assert atoms["{custom}s"] == "custom"
 
 
+def test_access_log_atoms_include_root_path(
+    http_scope: HTTPScope, response: ResponseSummary
+) -> None:
+    # A mounted sub-application may rewrite the scope so that ``path`` is
+    # relative to ``root_path`` (see issue #92), the access log should
+    # still show the full request path.
+    scope = http_scope.copy()
+    scope["root_path"] = "/preview"
+    scope["path"] = "/donation"
+    scope["raw_path"] = b"/preview/donation"
+    atoms = AccessLogAtoms(scope, response, 0)
+    assert atoms["U"] == "/preview/donation"
+    assert atoms["Uq"] == "/preview/donation?a=b"
+    assert atoms["r"] == "GET /preview/donation 2"
+    assert atoms["R"] == "GET /preview/donation?a=b 2"
+
+    # When ``path`` already contains the root path (e.g. Hypercorn's own
+    # ``root_path`` configuration) it must not be counted twice.
+    scope["path"] = "/preview/donation"
+    atoms = AccessLogAtoms(scope, response, 0)
+    assert atoms["U"] == "/preview/donation"
+
+
 def test_nonstandard_status_code(http_scope: HTTPScope) -> None:
     atoms = AccessLogAtoms(http_scope, {"status": 441, "headers": []}, 0)
     assert atoms["st"] == "<???441???>"
