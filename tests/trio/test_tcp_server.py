@@ -47,6 +47,7 @@ async def test_keep_alive_during_request(
     release = trio.Event()
 
     async def respond(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+        """Hold the response past the original idle deadline."""
         await receive()
         await release.wait()
         await send({"type": "http.response.start", "status": 204, "headers": []})

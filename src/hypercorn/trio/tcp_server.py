@@ -141,8 +141,10 @@ class TCPServer:
         self._stop_idle_timeout()
 
     def _set_idle(self, idle: bool) -> None:
+        """Suspend the deadline while busy and rearm it when the connection is idle."""
         self._idle = idle
         deadline = trio.current_time() + self.config.keep_alive_timeout if idle else inf
+        # A cancelled scope cannot be rearmed, even if the timer has yet to resume.
         if self._idle_scope is None or self._idle_scope.cancel_called:
             self._idle_scope = trio.CancelScope(deadline=deadline)
         else:
@@ -158,7 +160,6 @@ class TCPServer:
             with self._idle_scope as scope:
                 await self.context.terminated.wait()
 
-            # A request may have replaced the expired scope before this task resumed.
             if self._idle_scope is not scope:
                 continue
             self._idle_scope = None
