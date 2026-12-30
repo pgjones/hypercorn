@@ -44,48 +44,51 @@ async def worker_serve(
         await lifespan_nursery.start(lifespan.handle_lifespan)
         await lifespan.wait_for_startup()
 
-        async with trio.open_nursery() as server_nursery:
-            listeners = await _create_listeners(
-                app=app,
-                config=config,
-                context=context,
-                lifespan_state=lifespan_state,
-                nursery=server_nursery,
-                sockets=sockets,
-                task_status=task_status,
-            )
-            try:
-                async with trio.open_nursery(strict_exception_groups=True) as nursery:
-                    if shutdown_trigger is not None:
-                        nursery.start_soon(raise_shutdown, shutdown_trigger)
-                    nursery.start_soon(raise_shutdown, context.terminate.wait)
+        try:
+            async with trio.open_nursery() as server_nursery:
+                listeners = await _create_listeners(
+                    app=app,
+                    config=config,
+                    context=context,
+                    lifespan_state=lifespan_state,
+                    nursery=server_nursery,
+                    sockets=sockets,
+                    task_status=task_status,
+                )
+                try:
+                    async with trio.open_nursery(strict_exception_groups=True) as nursery:
+                        if shutdown_trigger is not None:
+                            nursery.start_soon(raise_shutdown, shutdown_trigger)
+                        nursery.start_soon(raise_shutdown, context.terminate.wait)
 
-                    nursery.start_soon(
-                        partial(
-                            trio.serve_listeners,
+                        nursery.start_soon(
                             partial(
-                                TCPServer,
-                                app,
-                                config,
-                                context,
-                                lifespan_state,
+                                trio.serve_listeners,
+                                partial(
+                                    TCPServer,
+                                    app,
+                                    config,
+                                    context,
+                                    lifespan_state,
+                                ),
+                                listeners,
+                                handler_nursery=server_nursery,
                             ),
-                            listeners,
-                            handler_nursery=server_nursery,
-                        ),
+                        )
+
+                        await trio.sleep_forever()
+                except BaseExceptionGroup as error:
+                    _, other_errors = error.split((ShutdownError, KeyboardInterrupt))
+                    if other_errors is not None:
+                        raise other_errors
+                finally:
+                    await context.terminated.set()
+                    server_nursery.cancel_scope.deadline = (
+                        trio.current_time() + config.graceful_timeout
                     )
-
-                    await trio.sleep_forever()
-            except BaseExceptionGroup as error:
-                _, other_errors = error.split((ShutdownError, KeyboardInterrupt))
-                if other_errors is not None:
-                    raise other_errors
-            finally:
-                await context.terminated.set()
-                server_nursery.cancel_scope.deadline = trio.current_time() + config.graceful_timeout
-
-                await lifespan.wait_for_shutdown()
-                lifespan_nursery.cancel_scope.cancel()
+        finally:
+            await lifespan.wait_for_shutdown()
+            lifespan_nursery.cancel_scope.cancel()
 
 
 async def _create_listeners(
