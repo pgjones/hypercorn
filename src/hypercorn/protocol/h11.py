@@ -176,6 +176,8 @@ class H11Protocol:
                     await self._check_protocol(event)
                     await self._create_stream(event)
                 elif event is h11.PAUSED:
+                    if self.stream is None and self.context.terminated.is_set():
+                        break  # There will be no next request cycle.
                     await self.can_read.clear()
                     await self.can_read.wait()
                 elif isinstance(event, h11.ConnectionClosed) or event is h11.NEED_DATA:
@@ -275,8 +277,10 @@ class H11Protocol:
 
     async def _maybe_recycle(self) -> None:
         if self.context.terminated.is_set():
-            await self.can_read.set()
-            await self.send(Closed())
+            # The request body can finish before the application has sent its response.
+            if self.stream is None:
+                await self.can_read.set()
+                await self.send(Closed())
         elif self.connection.our_state is h11.DONE and self.connection.their_state is h11.DONE:
             try:
                 self.connection.start_next_cycle()
