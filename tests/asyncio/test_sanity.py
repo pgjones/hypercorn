@@ -11,6 +11,7 @@ from hypercorn.app_wrappers import ASGIWrapper
 from hypercorn.asyncio.tcp_server import TCPServer
 from hypercorn.asyncio.worker_context import WorkerContext
 from hypercorn.config import Config
+from hypercorn.typing import ASGIReceiveCallable, ASGIReceiveEvent, ASGISendCallable, Scope
 from .helpers import MemoryReader, MemoryWriter
 from ..helpers import SANITY_BODY, sanity_framework
 
@@ -113,6 +114,71 @@ async def test_http1_websocket() -> None:
     assert server.writer.is_closed  # type: ignore
     server.reader.close()  # type: ignore
     await task
+
+
+@pytest.mark.parametrize("use_uvloop", [False, True], ids=["asyncio", "uvloop"])
+@pytest.mark.parametrize("abrupt", [False, True], ids=["server-close", "client-eof"])
+def test_websocket_close(use_uvloop: bool, abrupt: bool) -> None:
+    loop_factory = asyncio.new_event_loop
+    if use_uvloop:
+        loop_factory = pytest.importorskip("uvloop").new_event_loop
+    asyncio.run(_websocket_close(abrupt), loop_factory=loop_factory)
+
+
+async def _websocket_close(abrupt: bool) -> None:
+    loop = asyncio.get_running_loop()
+    received: list[ASGIReceiveEvent] = []
+
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+        await receive()
+        await send({"type": "websocket.accept", "subprotocol": None, "headers": []})
+        message = await receive()
+        if not abrupt:
+            await send({"type": "websocket.send", "text": "pong", "bytes": None})
+            await send({"type": "websocket.close", "code": 1000, "reason": None})
+            message = await receive()
+        received.append(message)
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        socket = writer.get_extra_info("socket")
+        server = TCPServer(
+            ASGIWrapper(app), loop, Config(), WorkerContext(None), {}, reader, writer
+        )
+        await server.run()
+        assert socket.fileno() == -1
+
+    def connected(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        tasks.create_task(serve(reader, writer))
+
+    async with (
+        await asyncio.start_server(connected, "127.0.0.1", 0) as listener,
+        asyncio.timeout(2),
+        asyncio.TaskGroup() as tasks,
+    ):
+        reader, writer = await asyncio.open_connection(*listener.sockets[0].getsockname())
+        client = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+        try:
+            writer.write(client.send(wsproto.events.Request(host="hypercorn", target="/")))
+            client.receive_data(await reader.readuntil(b"\r\n\r\n"))
+            assert isinstance(next(client.events()), wsproto.events.AcceptConnection)
+            if not abrupt:
+                writer.write(client.send(wsproto.events.TextMessage(data="ping")))
+                events: list[wsproto.events.Event] = []
+                while len(events) < 2:
+                    data = await reader.read(1024)
+                    assert data
+                    client.receive_data(data)
+                    events.extend(client.events())
+                assert events == [
+                    wsproto.events.TextMessage(data="pong"),
+                    wsproto.events.CloseConnection(code=1000, reason=""),
+                ]
+        finally:
+            writer.close()
+            await writer.wait_closed()
+    assert received == [
+        {"type": "websocket.disconnect", "code": 1006 if abrupt else 1000, "reason": None}
+    ]
 
 
 @pytest.mark.asyncio

@@ -58,17 +58,23 @@ class H11WSConnection:
     trailing_data = (b"", False)
 
     def __init__(self, h11_connection: h11.Connection) -> None:
-        self.buffer = bytearray(h11_connection.trailing_data[0])
+        data, self.eof = h11_connection.trailing_data
+        self.buffer = bytearray(data)
         self.h11_connection = h11_connection
 
     def receive_data(self, data: bytes) -> None:
-        self.buffer.extend(data)
+        if data == b"":
+            self.eof = True
+        else:
+            self.buffer.extend(data)
 
-    def next_event(self) -> Data | type[h11.NEED_DATA]:
+    def next_event(self) -> Data | h11.ConnectionClosed | type[h11.NEED_DATA]:
         if self.buffer:
             event = Data(stream_id=STREAM_ID, data=bytes(self.buffer))
             self.buffer = bytearray()
             return event
+        elif self.eof:
+            return h11.ConnectionClosed()
         else:
             return h11.NEED_DATA
 
@@ -178,7 +184,11 @@ class H11Protocol:
                 elif event is h11.PAUSED:
                     await self.can_read.clear()
                     await self.can_read.wait()
-                elif isinstance(event, h11.ConnectionClosed) or event is h11.NEED_DATA:
+                elif isinstance(event, h11.ConnectionClosed):
+                    if isinstance(self.stream, WSStream):
+                        await self.stream_send(StreamClosed(stream_id=STREAM_ID))
+                    break
+                elif event is h11.NEED_DATA:
                     break
                 elif isinstance(event, h11.EndOfMessage):
                     if self.stream is not None:

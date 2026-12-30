@@ -223,7 +223,12 @@ class WSStream:
                 self.connection.receive_data(event.data)
                 await self._handle_events()
             case Body() | Data(), AppState.CLOSED:
-                pass  # Ignore as app has finished
+                if (
+                    self.connection is not None
+                    and self.connection.state == ConnectionState.LOCAL_CLOSING
+                ):
+                    self.connection.receive_data(event.data)
+                    await self._handle_events()
             case Body() | Data(), AppState.HANDSHAKE:
                 self.app_state = AppState.CLOSED
                 await self._send_error_response(400)
@@ -272,7 +277,7 @@ class WSStream:
             case StreamClosed(), AppState.CONNECTED | AppState.HANDSHAKE | AppState.RESPONSE:
                 self.app_state = AppState.CLOSED
                 self.closed = True
-                if self.connection.state != ConnectionState.CLOSED:
+                if self.connection is None or self.connection.state != ConnectionState.CLOSED:
                     await self.app_put(
                         {
                             "type": "websocket.disconnect",
@@ -293,9 +298,9 @@ class WSStream:
                 self.app_state = AppState.CONNECTED
                 await self._accept(message)
             case {"type": "websocket.close"}, AppState.HANDSHAKE, False:
-                message = cast(WebsocketCloseEvent, message)
                 self.app_state = AppState.CLOSED
                 await self._send_error_response(403)
+                await self.app_put({"type": "websocket.disconnect", "code": 1005, "reason": None})
             case {"type": "websocket.close"}, AppState.CONNECTED, False:
                 message = cast(WebsocketCloseEvent, message)
                 self.app_state = AppState.CLOSED
@@ -316,7 +321,7 @@ class WSStream:
                             data=bytes(message.get("body", b"")),
                         )
                     )
-                if not message.get("more_body", False):
+                if not message.get("more_body", False) and not self.closed:
                     self.app_state = AppState.CLOSED
                     await self._send_closed()
                     await self.app_put(
@@ -365,11 +370,14 @@ class WSStream:
         for event in self.connection.events():
             match event:
                 case CloseConnection():
+                    notify_app = self.app_state != AppState.CLOSED
+                    self.app_state = AppState.CLOSED
+                    self.closed = True
                     if self.connection.state == ConnectionState.REMOTE_CLOSING:
                         await self._send_wsproto_event(event.response())
                     elif self.connection.state == ConnectionState.OPEN:  # wsproto ParseFailed
                         await self._send_wsproto_event(CloseConnection(code=event.code))
-                    if self.app_state != AppState.CLOSED:
+                    if notify_app:
                         await self.app_put(
                             {
                                 "type": "websocket.disconnect",
@@ -377,9 +385,8 @@ class WSStream:
                                 "reason": event.reason,
                             }
                         )
-                    self.app_state = AppState.CLOSED
                     await self.send(StreamClosed(stream_id=self.stream_id))
-                case Message():
+                case Message() if self.app_state == AppState.CONNECTED:
                     try:
                         self.buffer.extend(event)
                     except FrameTooLargeError:
@@ -392,7 +399,7 @@ class WSStream:
                     if event.message_finished:
                         await self.app_put(self.buffer.to_message())
                         self.buffer.clear()
-                case Ping():
+                case Ping() if self.app_state == AppState.CONNECTED:
                     await self._send_wsproto_event(event.response())
 
     async def _send_error_response(self, status_code: int) -> None:

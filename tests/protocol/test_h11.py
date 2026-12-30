@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, call, Mock
 import h11
 import pytest
 import pytest_asyncio
+import wsproto
 from _pytest.monkeypatch import MonkeyPatch
 
 import hypercorn.protocol.h11
@@ -14,8 +15,14 @@ from hypercorn.asyncio.worker_context import EventWrapper
 from hypercorn.config import Config
 from hypercorn.events import Closed, RawData, Updated
 from hypercorn.protocol.events import Body, Data, EndBody, EndData, Request, Response, StreamClosed
-from hypercorn.protocol.h11 import H2CProtocolRequiredError, H2ProtocolAssumedError, H11Protocol
+from hypercorn.protocol.h11 import (
+    H2CProtocolRequiredError,
+    H2ProtocolAssumedError,
+    H11Protocol,
+    H11WSConnection,
+)
 from hypercorn.protocol.http_stream import HTTPStream
+from hypercorn.protocol.ws_stream import WSStream
 from hypercorn.typing import ConnectionState, Event as IOEvent
 
 BASIC_HEADERS = [("Host", "hypercorn"), ("Connection", "close")]
@@ -192,6 +199,37 @@ async def test_protocol_handle_closed(protocol: H11Protocol) -> None:
         call(EndBody(stream_id=1)),
         call(StreamClosed(stream_id=1)),
     ]
+
+
+def test_websocket_trailing_data_before_eof() -> None:
+    connection = h11.Connection(h11.SERVER)
+    connection.receive_data(b"last frame")
+    connection.receive_data(b"")
+    websocket = H11WSConnection(connection)
+    assert websocket.next_event() == Data(stream_id=1, data=b"last frame")
+    assert isinstance(websocket.next_event(), h11.ConnectionClosed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("accepted", [False, True], ids=["handshake", "connected"])
+async def test_protocol_websocket_eof(protocol: H11Protocol, accepted: bool) -> None:
+    client = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+    await protocol.handle(
+        RawData(client.send(wsproto.events.Request(host="hypercorn", target="/")))
+    )
+    stream = protocol.stream
+    assert isinstance(stream, WSStream)
+    stream.app_put = AsyncMock()
+    if accepted:
+        await stream.app_send({"type": "websocket.accept", "subprotocol": None, "headers": []})
+    protocol.send = AsyncMock()
+    await protocol.handle(RawData(b""))
+    assert protocol.stream is None
+    assert stream.closed
+    stream.app_put.assert_awaited_once_with(
+        {"type": "websocket.disconnect", "code": 1006, "reason": None}
+    )
+    protocol.send.assert_awaited_once_with(Closed())
 
 
 @pytest.mark.asyncio
