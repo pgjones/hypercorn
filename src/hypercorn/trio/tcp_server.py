@@ -117,7 +117,9 @@ class TCPServer:
                 trio.ClosedResourceError,
                 trio.BrokenResourceError,
                 trio.TooSlowError,
-            ):
+            ) as error:
+                if isinstance(error, trio.TooSlowError):
+                    await self.config.log.debug("Closing connection due to read timeout")
                 await self.protocol.handle(Closed())
                 break
             else:
@@ -141,10 +143,12 @@ class TCPServer:
         await self.idle_task.stop()
 
     async def _idle_timeout(self) -> None:
-        with trio.move_on_after(self.config.keep_alive_timeout):
+        with trio.move_on_after(self.config.keep_alive_timeout) as cancel_scope:
             await self.context.terminated.wait()
 
         with trio.CancelScope(shield=True):
+            if cancel_scope.cancelled_caught:
+                await self.config.log.debug("Closing connection due to keep-alive timeout")
             await self._initiate_server_close()
 
     async def _initiate_server_close(self) -> None:

@@ -9,6 +9,10 @@ writes to stderr. The special value of ``-`` can be used as the
 logging target in order to log to stdout and stderr respectively. Any
 other value is considered a filepath to target.
 
+For the asyncio and Trio TCP servers, set the ``loglevel`` to
+``DEBUG`` to log connections closed by a read or keep-alive timeout.
+These are routine events and are not logged at the default INFO level.
+
 Configuring the Python logger
 -----------------------------
 

@@ -109,7 +109,9 @@ class TCPServer:
         while True:
             try:
                 data = await asyncio.wait_for(self.reader.read(MAX_RECV), self.config.read_timeout)
-            except (ConnectionError, OSError, TimeoutError, SSLError):
+            except (ConnectionError, OSError, TimeoutError, SSLError) as error:
+                if isinstance(error, TimeoutError):
+                    await self.config.log.debug("Closing connection due to read timeout")
                 await self.protocol.handle(Closed())
                 break
             else:
@@ -144,5 +146,5 @@ class TCPServer:
         try:
             await asyncio.wait_for(self.context.terminated.wait(), self.config.keep_alive_timeout)
         except TimeoutError:
-            pass
+            await self.config.log.debug("Closing connection due to keep-alive timeout")
         await asyncio.shield(self._initiate_server_close())
