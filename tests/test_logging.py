@@ -3,11 +3,13 @@ from __future__ import annotations
 import logging
 import os
 import time
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from hypercorn.config import Config
 from hypercorn.logging import AccessLogAtoms, Logger
+from hypercorn.statsd import StatsdLogger
 from hypercorn.typing import HTTPScope, ResponseSummary
 
 
@@ -120,3 +122,15 @@ def test_access_log_scope_atoms(http_scope: HTTPScope, response: ResponseSummary
 def test_nonstandard_status_code(http_scope: HTTPScope) -> None:
     atoms = AccessLogAtoms(http_scope, {"status": 441, "headers": []}, 0)
     assert atoms["st"] == "<???441???>"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mtype, expected",
+    [("gauge", b"active:0|g"), ("counter", b"active:0|c|@1.0"), ("histogram", b"active:0|ms")],
+)
+async def test_statsd_zero_value(mtype: str, expected: bytes) -> None:
+    logger = StatsdLogger(Config())
+    with patch.object(logger, "_socket_send", new_callable=AsyncMock) as send:
+        await logger.log(logging.INFO, "", extra={"metric": "active", "value": 0, "mtype": mtype})
+        send.assert_awaited_once_with(expected)

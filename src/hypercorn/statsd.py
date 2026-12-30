@@ -53,7 +53,7 @@ class StatsdLogger(Logger):
                 metric = extra.get(METRIC_VAR, None)
                 value = extra.get(VALUE_VAR, None)
                 type_ = extra.get(MTYPE_VAR, None)
-                if metric and value and type_:
+                if metric and value is not None and type_:
                     if type_ == GAUGE_TYPE:
                         await self.gauge(metric, value)
                     elif type_ == COUNTER_TYPE:
