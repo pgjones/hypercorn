@@ -21,10 +21,11 @@ async def test_spawn_app(http_scope: HTTPScope) -> None:
     last: HTTPRequestEvent = {"type": "http.request", "body": b"b", "more_body": False}
 
     async def _echo_app(scope: Scope, receive: Callable, send: Callable) -> None:
-        """A reader polling after disconnect must let a waiting peer run."""
-        for _ in range(3):
-            await send(await receive())
+        """The first disconnect is ready immediately, then a waiting peer gets a turn."""
+        await send(await receive())
+        await send(await receive())
         loop.call_soon(app_queue.put_nowait, "peer")
+        await send(await receive())
         await send(await receive())
 
     app_queue: asyncio.Queue = asyncio.Queue()

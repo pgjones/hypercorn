@@ -16,6 +16,7 @@ class _AppQueue:
 
     def __init__(self, max_size: int) -> None:
         self._disconnect: ASGIReceiveEvent | None = None
+        self._reported = False
         self._queue: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue(max_size)
 
     def close(self, disconnect: ASGIReceiveEvent | None = None) -> None:
@@ -32,8 +33,11 @@ class _AppQueue:
         except asyncio.QueueShutDown:
             if self._disconnect is None:
                 raise
-        # An app polling for disconnect must still allow cancellation.
-        await asyncio.sleep(0)
+        # A ready disconnect must be visible to non-blocking polls. Repeated
+        # reads must still let another task cancel the application.
+        if self._reported:
+            await asyncio.sleep(0)
+        self._reported = True
         return self._disconnect.copy()
 
     async def put(self, message: ASGIReceiveEvent) -> None:
