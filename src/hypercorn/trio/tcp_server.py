@@ -97,8 +97,7 @@ class TCPServer:
             case RawData():
                 async with self.send_lock:
                     try:
-                        with trio.CancelScope() as cancel_scope:
-                            cancel_scope.shield = True
+                        with trio.CancelScope(shield=True):
                             await self.stream.send_all(event.data)
                     except (trio.BrokenResourceError, trio.ClosedResourceError):
                         await self.protocol.handle(Closed())
@@ -111,8 +110,12 @@ class TCPServer:
     async def _read_data(self) -> None:
         while True:
             try:
-                with trio.fail_after(self.config.read_timeout or inf):
+                timeout = self.config.read_timeout or inf
+                if timeout == inf:
                     data = await self.stream.receive_some(MAX_RECV)
+                else:
+                    with trio.fail_after(timeout):
+                        data = await self.stream.receive_some(MAX_RECV)
             except (
                 trio.ClosedResourceError,
                 trio.BrokenResourceError,
