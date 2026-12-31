@@ -7,9 +7,10 @@ import asyncio
 import hashlib
 import json
 import math
+import socket
 import sys
 from collections import defaultdict
-from contextlib import AsyncExitStack
+from contextlib import ExitStack
 from functools import partial
 from time import perf_counter
 from typing import NamedTuple
@@ -19,6 +20,7 @@ from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, Scope
 
 CHUNK_BYTES = 64 * 1024
 CHUNKS = 16
+MAX_HEADER_BYTES = 64 * 1024
 PROBE_INTERVAL_SECONDS = 0.005
 TIMEOUT_SECONDS = 30
 BLOCK = bytes(range(256)) * (CHUNK_BYTES // 256)
@@ -26,7 +28,7 @@ DATA = BLOCK * CHUNKS
 DOCUMENT = json.dumps({"values": list(range(512))}).encode()
 MIX = ("get", "post", "head", "get", "download", "get", "post", "upload")
 Summary = dict[str, float]
-Connection = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+Connection = tuple[socket.socket, bytearray]
 
 
 class Request(NamedTuple):
@@ -105,11 +107,23 @@ async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISend
 
 async def exchange(connection: Connection, case: Request) -> float:
     """Measure through the last response byte and validate the entire message."""
-    reader, writer = connection
+    sock, buffer = connection
+    loop = asyncio.get_running_loop()
+    view = memoryview(buffer)
     start = perf_counter()
-    writer.write(case.wire)
-    await writer.drain()
-    headers = (await reader.readuntil(b"\r\n\r\n")).lower()
+    await loop.sock_sendall(sock, case.wire)
+    received = 0
+    header_end = -1
+    while header_end < 0:
+        if received == MAX_HEADER_BYTES:
+            raise ValueError("Oversized response headers")
+        size = await loop.sock_recv_into(sock, view[received:MAX_HEADER_BYTES])
+        if not size:
+            raise ValueError("Incomplete response headers")
+        received += size
+        header_end = buffer.find(b"\r\n\r\n", 0, received)
+    body_start = header_end + 4
+    headers = buffer[:body_start].lower()
     length = f"\r\ncontent-length: {case.length}\r\n".encode()
     if (
         not headers.startswith(b"http/1.1 200 ")
@@ -117,9 +131,14 @@ async def exchange(connection: Connection, case: Request) -> float:
         or b"\r\nconnection: close\r\n" in headers
     ):
         raise ValueError(f"Expected a reusable 200 response, received {headers!r}")
-    body = await reader.readexactly(len(case.body))
+    end = body_start + len(case.body)
+    while received < end:
+        size = await loop.sock_recv_into(sock, view[received:end])
+        if not size:
+            raise ValueError("Incomplete response body")
+        received += size
     elapsed = (perf_counter() - start) * 1000
-    if body != case.body:
+    if received != end or not buffer.startswith(case.body, body_start, end):
         raise ValueError("Incorrect response bytes")
     return elapsed
 
@@ -180,13 +199,16 @@ async def measure(
 ) -> dict[str, Summary]:
     """Reuse the same sockets, keeping warmup and measured samples separate."""
     cycle = MIX if workload == "mixed" else (workload,)
-    async with AsyncExitStack() as stack:
+    # Avoid growing and copying a StreamReader buffer for every large response.
+    capacity = MAX_HEADER_BYTES + max(len(REQUESTS[name].body) for name in cycle)
+    with ExitStack() as stack:
         clients = []
         for _ in range(connections + 1):
-            reader, writer = await asyncio.open_connection("127.0.0.1", port)
-            stack.push_async_callback(writer.wait_closed)
-            stack.callback(writer.close)
-            clients.append((reader, writer))
+            sock = stack.enter_context(socket.socket())
+            sock.setblocking(False)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            await asyncio.get_running_loop().sock_connect(sock, ("127.0.0.1", port))
+            clients.append((sock, bytearray(capacity)))
 
         return {
             "warmup": await measure_phase(clients, cycle, warmup),

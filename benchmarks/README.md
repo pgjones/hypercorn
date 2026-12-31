@@ -25,6 +25,8 @@ Each client has one request in flight.
 The probe waits 5 ms after each response before sending its next GET.
 The server raises the keep-alive request limit to avoid reconnects.
 The client checks response status, declared length and bytes, including the upload digest.
+Each client connection reuses a receive buffer sized for the largest response in its workload plus 64 KiB for headers.
+This keeps large downloads from repeatedly allocating and copying a 1 MiB body in the load generator.
 All payloads are generated locally.
 The benchmark excludes TLS, disk access and external services.
 
