@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from aioquic.buffer import Buffer
-from aioquic.h3.connection import H3_ALPN
+from aioquic.h3.connection import ErrorCode, H3_ALPN
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.connection import QuicConnection
 from aioquic.quic.events import (
@@ -152,7 +152,14 @@ class QuicProtocol:
                 del self.connections[event.connection_id]
 
             if connection.h3 is not None:
-                await connection.h3.handle(event)
+                try:
+                    await connection.h3.handle(event)
+                except Exception:
+                    # Only close this connection, as the others share the task
+                    await self.config.log.exception(
+                        "An error has occurred within Hypercorn. Please report this bug"
+                    )
+                    connection.quic.close(error_code=ErrorCode.H3_INTERNAL_ERROR)
 
             event = connection.quic.next_event()
 
