@@ -20,7 +20,7 @@ from .events import (
 from .http_stream import HTTPStream
 from .ws_stream import WSStream
 from ..config import Config
-from ..events import Closed, Event, RawData, Updated
+from ..events import Closed, Event, RawData, ResponseDeadline, Updated
 from ..typing import AppWrapper, ConnectionState, H11SendableEvent, TaskGroup, WorkerContext
 from ..utils import split_list_header, UnexpectedEventError
 
@@ -125,6 +125,8 @@ class H11Protocol:
                 self.connection.receive_data(event.data)
                 await self._handle_events()
             case Closed():
+                if isinstance(self.stream, HTTPStream):
+                    await self._update_response_deadline()
                 if self.stream is not None:
                     await self._close_stream()
 
@@ -182,6 +184,9 @@ class H11Protocol:
                 match event, self.stream:
                     case h11.ConnectionClosed(), WSStream():
                         await self._close_stream()
+                    case h11.ConnectionClosed(), HTTPStream():
+                        await self._update_response_deadline()
+                        break
                     case h11.ConnectionClosed() | h11.NEED_DATA(), _:
                         break
                     case h11.Data(), HTTPStream():
@@ -265,6 +270,17 @@ class H11Protocol:
         self.keep_alive_requests += 1
         await self.context.mark_request()
 
+    async def _update_response_deadline(self) -> None:
+        """Allow the peer to keep reading after EOF while the response makes progress."""
+        timeout = self.config.h11_half_close_timeout
+        if timeout is not None:
+            deadline = (
+                self.context.time() + timeout
+                if self.connection.our_state is h11.SEND_BODY
+                else None
+            )
+            await self.send(ResponseDeadline(deadline))
+
     async def _send_h11_event(self, event: H11SendableEvent) -> None:
         try:
             data = self.connection.send(event)
@@ -273,6 +289,11 @@ class H11Protocol:
                 raise
         else:
             await self.send(RawData(data=data))
+            if (
+                self.config.h11_half_close_timeout is not None
+                and self.connection.their_state is h11.CLOSED
+            ):
+                await self._update_response_deadline()
 
     async def _send_error_response(self, status_code: int) -> None:
         await self._send_h11_event(

@@ -104,6 +104,8 @@ graceful_timeout                     ``--graceful-timeout``        Time to wait 
 read_timeout                         ``--read-timeout``            Seconds to wait before timing out reads         No timeout.
                                                                    on TCP sockets.
 group                                ``-g``, ``--group``           Group to own any unix sockets.
+h11_half_close_timeout               N/A                           Seconds of response inactivity allowed          No timeout.
+                                                                   after HTTP/1 client EOF. See :ref:`closing`.
 h11_max_incomplete_size              N/A                           The max HTTP/1.1 request line + headers         16KiB
                                                                    size in bytes.
 h11_pass_raw_headers                 N/A                           Pass the raw headers from h11 to the            ``False``

@@ -22,3 +22,8 @@ class Closed(Event):
 @dataclass(frozen=True)
 class Updated(Event):
     idle: bool
+
+
+@dataclass(frozen=True)
+class ResponseDeadline(Event):
+    deadline: float | None

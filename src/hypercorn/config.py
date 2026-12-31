@@ -74,6 +74,7 @@ class Config:
     graceful_timeout: float = 3 * SECONDS
     read_timeout: int | None = None
     group: int | None = None
+    h11_half_close_timeout: float | None = None
     h11_max_incomplete_size = 16 * 1024 * BYTES
     h11_pass_raw_headers = False
     h2_max_concurrent_streams = 100
