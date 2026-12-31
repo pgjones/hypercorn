@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aioquic.buffer import Buffer
-from aioquic.h3.connection import H3_ALPN
+from aioquic.h3.connection import ErrorCode, H3_ALPN
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.connection import QuicConnection
 from aioquic.quic.events import HandshakeCompleted, PingAcknowledged, QuicEvent
@@ -17,7 +17,7 @@ from aioquic.quic.packet import encode_quic_version_negotiation, pull_quic_heade
 from hypercorn.asyncio.worker_context import WorkerContext
 from hypercorn.config import Config
 from hypercorn.events import RawData
-from hypercorn.protocol.quic import QuicProtocol
+from hypercorn.protocol.quic import _Connection, QuicProtocol
 from hypercorn.typing import ConnectionState
 
 ASSETS = Path(__file__).parent.parent / "assets"
@@ -129,3 +129,18 @@ async def test_connection(protocol: QuicProtocol) -> None:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_h3_error_closes_connection(protocol: QuicProtocol) -> None:
+    quic = MagicMock()
+    quic.next_event.side_effect = [PingAcknowledged(uid=1), None]
+    quic.datagrams_to_send.return_value = []
+    quic.get_timer.return_value = None
+    h3 = AsyncMock()
+    h3.handle.side_effect = RuntimeError()
+
+    # Must not raise, as that would stop the server
+    await protocol._handle_events(_Connection(cids=set(), quic=quic, task=MagicMock(), h3=h3))
+
+    quic.close.assert_called_once_with(error_code=ErrorCode.H3_INTERNAL_ERROR)
