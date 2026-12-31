@@ -119,6 +119,7 @@ class TCPServer:
                 trio.BrokenResourceError,
                 trio.TooSlowError,
             ):
+                await self.protocol.handle(Closed())
                 break
             else:
                 await self.protocol.handle(RawData(bytes(data)))
