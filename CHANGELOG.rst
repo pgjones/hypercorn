@@ -1,3 +1,11 @@
+0.19.2 2026-12-30
+-----------------
+
+* Bugfix ensure the app receives websocket.disconnect in reply.
+* Bugfix trigger closing if TCP socket read fails.
+* Bugfix handle a half closed socket straight after an upgrade request.
+* Bugfix isolate list defaults between Config instances.
+
 0.19.1 2026-12-29
 -----------------
 

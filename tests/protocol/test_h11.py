@@ -23,9 +23,7 @@ BASIC_HEADERS = [("Host", "hypercorn"), ("Connection", "close")]
 
 @pytest_asyncio.fixture(name="protocol")  # type: ignore[untyped-decorator]
 async def _protocol(monkeypatch: MonkeyPatch) -> H11Protocol:
-    MockHTTPStream = Mock()  # noqa: N806
-    MockHTTPStream.return_value = AsyncMock(spec=HTTPStream)
-    monkeypatch.setattr(hypercorn.protocol.h11, "HTTPStream", MockHTTPStream)
+    monkeypatch.setattr(HTTPStream, "handle", AsyncMock())
     context = Mock()
     context.event_class.return_value = AsyncMock(spec=IOEvent)
     context.mark_request = AsyncMock()
@@ -375,6 +373,7 @@ async def test_protocol_handle_h2c_upgrade(protocol: H11Protocol) -> None:
         (b"http2-settings", b"abcd"),
     ]
     assert exc_info.value.settings == b"abcd"
+    assert not exc_info.value.eof
 
 
 @pytest.mark.asyncio
@@ -399,6 +398,25 @@ async def test_protocol_handle_h2_prior(protocol: H11Protocol) -> None:
         await protocol.handle(RawData(data=b"PRI * HTTP/2.0\r\n\r\nbbb"))
 
     assert exc_info.value.data == b"PRI * HTTP/2.0\r\n\r\nbbb"
+    assert not exc_info.value.eof
+
+
+@pytest.mark.asyncio
+async def test_protocol_handle_websocket_upgrade_with_eof(protocol: H11Protocol) -> None:
+    await protocol.handle(
+        RawData(
+            data=(
+                b"GET / HTTP/1.1\r\nHost: hypercorn\r\n"
+                b"connection: Upgrade\r\n"
+                b"sec-websocket-version: 13\r\n"
+                b"sec-websocket-key: UnQ3lpJAH6j2PslA993iKQ==\r\n"
+                b"upgrade: websocket\r\n\r\n"
+            )
+        )
+    )
+    assert protocol.stream is not None
+    await protocol.handle(RawData(data=b""))
+    assert protocol.stream is None
 
 
 @pytest.mark.asyncio
