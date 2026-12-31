@@ -303,6 +303,34 @@ async def test_handle_client_close(stream: WSStream, code: int) -> None:
 
 
 @pytest.mark.asyncio
+async def test_handle_app_close(stream: WSStream) -> None:
+    await stream.handle(
+        Request(
+            stream_id=1,
+            http_version="2",
+            headers=[(b"sec-websocket-version", b"13")],
+            raw_path=b"/",
+            method="GET",
+            state=ConnectionState({}),
+        )
+    )
+    await stream.app_send(cast(WebsocketAcceptEvent, {"type": "websocket.accept"}))
+    stream.app_put = AsyncMock()
+    await stream.app_send(
+        cast(WebsocketCloseEvent, {"type": "websocket.close", "code": 1005, "reason": "Test"})
+    )
+    stream.app_put.assert_awaited_once_with(
+        {"type": "websocket.disconnect", "code": 1005, "reason": "Test"}
+    )
+    client = WSConnection(ConnectionType.CLIENT)
+    await stream.handle(Data(stream_id=1, data=client.send(CloseConnection(code=1005))))
+    await stream.handle(StreamClosed(stream_id=1))
+    stream.app_put.assert_awaited_once_with(
+        {"type": "websocket.disconnect", "code": 1005, "reason": "Test"}
+    )
+
+
+@pytest.mark.asyncio
 async def test_send_accept(stream: WSStream) -> None:
     await stream.handle(
         Request(

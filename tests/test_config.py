@@ -28,6 +28,19 @@ def test_config_from_pyfile() -> None:
     _check_standard_config(config)
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["bind", "insecure_bind", "quic_bind", "alpn_protocols", "alt_svc_headers", "server_names"],
+)
+def test_config_list_defaults_are_independent(name: str) -> None:
+    first = Config()
+    second = Config()
+    original = getattr(second, name).copy()
+    getattr(first, name).append("example.com")
+    assert getattr(second, name) == original
+    assert getattr(Config(), name) == original
+
+
 def test_config_from_object() -> None:
     sys.path.append(os.path.join(os.path.dirname(__file__)))
 

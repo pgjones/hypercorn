@@ -63,7 +63,7 @@ class ProtocolWrapper:
 
     async def handle(self, event: Event) -> None:
         try:
-            return await self.protocol.handle(event)
+            await self.protocol.handle(event)
         except H2ProtocolAssumedError as error:
             self.protocol = H2Protocol(
                 self.app,
@@ -77,8 +77,9 @@ class ProtocolWrapper:
                 self.send,
             )
             await self.protocol.initiate()
-            if error.data != b"":
-                return await self.protocol.handle(RawData(data=error.data))
+            await self.protocol.handle(RawData(data=error.data))
+            if error.eof:
+                await self.protocol.handle(RawData(data=b""))
         except H2CProtocolRequiredError as error:
             self.protocol = H2Protocol(
                 self.app,
@@ -92,5 +93,6 @@ class ProtocolWrapper:
                 self.send,
             )
             await self.protocol.initiate(error.headers, error.settings)
-            if error.data != b"":
-                return await self.protocol.handle(RawData(data=error.data))
+            await self.protocol.handle(RawData(data=error.data))
+            if error.eof:
+                await self.protocol.handle(RawData(data=b""))
