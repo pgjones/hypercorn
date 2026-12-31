@@ -23,10 +23,14 @@ from hypercorn.protocol.events import (
 )
 from hypercorn.protocol.http_stream import AppState, HTTPStream
 from hypercorn.typing import (
+    ASGIReceiveCallable,
+    ASGIReceiveEvent,
+    ASGISendCallable,
     ConnectionState,
     HTTPResponseBodyEvent,
     HTTPResponseStartEvent,
     HTTPScope,
+    Scope,
 )
 from hypercorn.utils import UnexpectedMessageError
 
@@ -459,19 +463,30 @@ async def test_send_response_synchronous_app_with_eager_tasks() -> None:
     task_factory = event_loop.get_task_factory()
     event_loop.set_task_factory(asyncio.eager_task_factory)
     try:
+        received: list[ASGIReceiveEvent] = []
 
-        async def app(scope: Any, receive: Any, send: Any) -> None:
+        async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
             await send(
-                {
-                    "type": "http.response.start",
-                    "status": 200,
-                    "headers": [(b"content-length", b"2")],
-                }
+                cast(
+                    HTTPResponseStartEvent,
+                    {
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [(b"content-length", b"2")],
+                    },
+                )
             )
-            await send({"type": "http.response.body", "body": b"ok", "more_body": False})
+            await send(
+                cast(
+                    HTTPResponseBodyEvent,
+                    {"type": "http.response.body", "body": b"ok", "more_body": False},
+                )
+            )
+            received.append(await receive())
 
         config = Config()
-        config._log = AsyncMock(spec=Logger)
+        mock_log = AsyncMock(spec=Logger)
+        config._log = mock_log
         send = AsyncMock()
         async with TaskGroup(event_loop) as task_group:
             stream = HTTPStream(
@@ -495,7 +510,8 @@ async def test_send_response_synchronous_app_with_eager_tasks() -> None:
                     state=ConnectionState({}),
                 )
             )
-        cast(Any, config.log.exception).assert_not_awaited()
+        mock_log.exception.assert_not_awaited()
+        assert received == [{"type": "http.disconnect"}]
         send.assert_has_calls(
             [
                 call(Response(stream_id=1, headers=[(b"content-length", b"2")], status_code=200)),

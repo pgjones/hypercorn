@@ -18,8 +18,8 @@ from .events import (
 )
 from ..config import Config
 from ..typing import (
+    AppPut,
     AppWrapper,
-    ASGIReceiveEvent,
     ASGISendEvent,
     HTTPEarlyHintEvent,
     HTTPResponseBodyEvent,
@@ -67,7 +67,7 @@ class HTTPStream:
         stream_id: int,
     ) -> None:
         self.app = app
-        self.app_put: Callable[[ASGIReceiveEvent], Awaitable[None]]
+        self.app_put: AppPut
         self.app_state = AppState.OPEN
         self.client = client
         self.closed = False
@@ -86,7 +86,7 @@ class HTTPStream:
     def idle(self) -> bool:
         return False
 
-    def _set_app_put(self, app_put: Callable[[ASGIReceiveEvent], Awaitable[None]]) -> None:
+    def _set_app_put(self, app_put: AppPut) -> None:
         self.app_put = app_put
 
     async def handle(self, event: Event) -> None:
@@ -132,12 +132,12 @@ class HTTPStream:
 
                 if valid_server_name(self.config, event.headers):
                     self.app_state = AppState.REQUEST
-                    self.app_put = await self.task_group.spawn_app(
+                    await self.task_group.spawn_app(
                         self.app,
                         self.config,
                         self.scope,
                         self.app_send,
-                        self._set_app_put,
+                        app_put_setter=self._set_app_put,
                     )
                 else:
                     self.app_state = AppState.CLOSED

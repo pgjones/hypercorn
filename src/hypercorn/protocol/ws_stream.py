@@ -24,8 +24,8 @@ from wsproto.utilities import generate_accept_token, LocalProtocolError
 from .events import Body, Data, EndBody, EndData, Event, Request, Response, StreamClosed
 from ..config import Config
 from ..typing import (
+    AppPut,
     AppWrapper,
-    ASGIReceiveEvent,
     ASGISendEvent,
     TaskGroup,
     WebsocketAcceptEvent,
@@ -193,7 +193,7 @@ class WSStream:
         stream_id: int,
     ) -> None:
         self.app = app
-        self.app_put: Callable[[ASGIReceiveEvent], Awaitable[None]] | None = None
+        self.app_put: AppPut | None = None
         self.app_state = AppState.OPEN
         self.buffer = WebsocketBuffer(config.websocket_max_message_size)
         self.client = client
@@ -217,7 +217,7 @@ class WSStream:
     def idle(self) -> bool:
         return self.app_state == AppState.CLOSED
 
-    def _set_app_put(self, app_put: Callable[[ASGIReceiveEvent], Awaitable[None]]) -> None:
+    def _set_app_put(self, app_put: AppPut) -> None:
         self.app_put = app_put
 
     async def handle(self, event: Event) -> None:
@@ -265,13 +265,14 @@ class WSStream:
                     await self.send(StreamClosed(stream_id=self.stream_id))
                 else:
                     self.app_state = AppState.HANDSHAKE
-                    self.app_put = await self.task_group.spawn_app(
+                    await self.task_group.spawn_app(
                         self.app,
                         self.config,
                         self.scope,
                         self.app_send,
-                        self._set_app_put,
+                        app_put_setter=self._set_app_put,
                     )
+                    assert self.app_put is not None
                     await self.app_put({"type": "websocket.connect"})
             case StreamClosed(), AppState.OPEN | AppState.CLOSED:
                 self.app_state = AppState.CLOSED

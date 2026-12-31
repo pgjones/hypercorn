@@ -8,7 +8,15 @@ from typing import Any
 import trio
 
 from ..config import Config
-from ..typing import AppWrapper, ASGIReceiveCallable, ASGIReceiveEvent, ASGISendEvent, Scope
+from ..typing import (
+    AppPut,
+    AppPutSetter,
+    AppWrapper,
+    ASGIReceiveCallable,
+    ASGIReceiveEvent,
+    ASGISendEvent,
+    Scope,
+)
 from ..utils import ClientDisconnectedError
 
 
@@ -50,10 +58,9 @@ class TaskGroup:
         config: Config,
         scope: Scope,
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
-        app_put_setter: (
-            Callable[[Callable[[ASGIReceiveEvent], Awaitable[None]]], None] | None
-        ) = None,
-    ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
+        *,
+        app_put_setter: AppPutSetter | None = None,
+    ) -> AppPut:
         app_send_channel, app_receive_channel = trio.open_memory_channel[ASGIReceiveEvent](
             config.max_app_queue_size
         )
