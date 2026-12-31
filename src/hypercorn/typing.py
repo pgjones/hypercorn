@@ -315,6 +315,9 @@ class TaskGroup(Protocol):
         config: Config,
         scope: Scope,
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
+        app_put_setter: (
+            Callable[[Callable[[ASGIReceiveEvent], Awaitable[None]]], None] | None
+        ) = None,
     ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
         pass
 

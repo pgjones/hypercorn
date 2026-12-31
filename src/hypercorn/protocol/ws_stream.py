@@ -217,6 +217,9 @@ class WSStream:
     def idle(self) -> bool:
         return self.app_state == AppState.CLOSED
 
+    def _set_app_put(self, app_put: Callable[[ASGIReceiveEvent], Awaitable[None]]) -> None:
+        self.app_put = app_put
+
     async def handle(self, event: Event) -> None:
         match event, self.app_state:
             case Body() | Data(), AppState.CONNECTED:
@@ -263,7 +266,11 @@ class WSStream:
                 else:
                     self.app_state = AppState.HANDSHAKE
                     self.app_put = await self.task_group.spawn_app(
-                        self.app, self.config, self.scope, self.app_send
+                        self.app,
+                        self.config,
+                        self.scope,
+                        self.app_send,
+                        self._set_app_put,
                     )
                     await self.app_put({"type": "websocket.connect"})
             case StreamClosed(), AppState.OPEN | AppState.CLOSED:

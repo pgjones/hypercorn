@@ -86,6 +86,9 @@ class HTTPStream:
     def idle(self) -> bool:
         return False
 
+    def _set_app_put(self, app_put: Callable[[ASGIReceiveEvent], Awaitable[None]]) -> None:
+        self.app_put = app_put
+
     async def handle(self, event: Event) -> None:
         match event, self.app_state:
             case Body(), AppState.REQUEST | AppState.RESPONSE | AppState.TRAILERS:
@@ -130,7 +133,11 @@ class HTTPStream:
                 if valid_server_name(self.config, event.headers):
                     self.app_state = AppState.REQUEST
                     self.app_put = await self.task_group.spawn_app(
-                        self.app, self.config, self.scope, self.app_send
+                        self.app,
+                        self.config,
+                        self.scope,
+                        self.app_send,
+                        self._set_app_put,
                     )
                 else:
                     self.app_state = AppState.CLOSED

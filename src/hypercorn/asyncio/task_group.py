@@ -49,6 +49,9 @@ class TaskGroup:
         config: Config,
         scope: Scope,
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
+        app_put_setter: (
+            Callable[[Callable[[ASGIReceiveEvent], Awaitable[None]]], None] | None
+        ) = None,
     ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
         app_queue: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue(config.max_app_queue_size)
 
@@ -56,6 +59,9 @@ class TaskGroup:
             future = asyncio.run_coroutine_threadsafe(func(*args), self._loop)
             return future.result()
 
+        app_put = app_queue.put
+        if app_put_setter is not None:
+            app_put_setter(app_put)
         self.spawn(
             _handle,
             app,
@@ -66,7 +72,7 @@ class TaskGroup:
             partial(self._loop.run_in_executor, None),
             _call_soon,
         )
-        return app_queue.put
+        return app_put
 
     def spawn(self, func: Callable, *args: Any) -> None:
         self._task_group.create_task(func(*args))
