@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Generator
+from contextlib import nullcontext
 from ssl import SSLError
 from typing import Any
 
 from .task_group import TaskGroup
 from .worker_context import AsyncioSingleTask, WorkerContext
 from ..config import Config
-from ..events import Closed, Event, RawData, Updated
+from ..events import Closed, Event, RawData, ResponseDeadline, Updated
 from ..protocol import ProtocolWrapper
 from ..typing import AppWrapper, ConnectionState, LifespanState
 from ..utils import parse_socket_addr
@@ -54,7 +55,12 @@ class TCPServer:
                 ssl = False
                 alpn_protocol = "http/1.1"
 
-            async with TaskGroup(self.loop) as task_group:
+            timeout = (
+                asyncio.timeout(None)
+                if self.config.h11_half_close_timeout is not None
+                else nullcontext()
+            )
+            async with timeout as self._response_timeout, TaskGroup(self.loop) as task_group:
                 self._task_group = task_group
                 self.protocol = ProtocolWrapper(
                     self.app,
@@ -99,6 +105,9 @@ class TCPServer:
                             await self.writer.drain()
                         except (ConnectionError, RuntimeError):
                             await self.protocol.handle(Closed())
+            case ResponseDeadline() if self._response_timeout is not None:
+                if not self._response_timeout.expired():
+                    self._response_timeout.reschedule(event.deadline)
             case Updated():
                 if event.idle:
                     await self.idle_task.restart(self._task_group, self._idle_timeout)
