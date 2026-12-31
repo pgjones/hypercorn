@@ -76,6 +76,7 @@ async def worker_serve(
         lifespan_task = lifespan_task_group.create_task(lifespan.handle_lifespan())
         await lifespan.wait_for_startup()
 
+        servers: list[asyncio.Server] = []
         try:
             async with asyncio.timeout(None) as server_timeout:
                 async with asyncio.TaskGroup() as server_task_group:
@@ -104,10 +105,6 @@ async def worker_serve(
 
                         for server in servers:
                             server.close()
-                            try:
-                                server.close_clients()
-                            except AttributeError:
-                                pass  # uvloop doesn't support close_clients yet
 
                         for transport in transports:
                             transport.close()
@@ -117,6 +114,12 @@ async def worker_serve(
         except TimeoutError:
             pass
         finally:
+            # Closing clients before the task group exits cuts off active responses.
+            for server in servers:
+                try:
+                    server.close_clients()
+                except AttributeError:
+                    pass  # uvloop doesn't support close_clients yet
             await lifespan.wait_for_shutdown()
             lifespan_task.cancel()
             await lifespan_task

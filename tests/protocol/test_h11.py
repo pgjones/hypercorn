@@ -483,3 +483,30 @@ async def test_protocol_early_response(protocol: H11Protocol) -> None:
         call(RawData(data=b"", address=None)),
         call(Updated(idle=True)),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pipelined", [False, True])
+async def test_shutdown_during_upload(protocol: H11Protocol, pipelined: bool) -> None:
+    """Shutdown after the headers must allow the application to answer the completed upload."""
+    send = AsyncMock()
+    protocol.send = send
+    protocol.context.terminated = EventWrapper()
+    await protocol.handle(
+        RawData(data=b"POST / HTTP/1.1\r\nHost: hypercorn\r\nContent-Length: 1\r\n\r\n")
+    )
+    await protocol.context.terminated.set()
+    protocol.can_read = EventWrapper()
+    data = b"x"
+    if pipelined:
+        data += b"GET / HTTP/1.1\r\nHost: hypercorn\r\n\r\n"
+    async with asyncio.TaskGroup() as group:
+        reader = group.create_task(protocol.handle(RawData(data=data)))
+        await asyncio.sleep(0)
+        send.assert_awaited_once_with(Updated(idle=False))
+
+        await protocol.stream_send(Response(stream_id=1, status_code=204, headers=[]))
+        await protocol.stream_send(EndBody(stream_id=1))
+        await protocol.stream_send(StreamClosed(stream_id=1))
+        await asyncio.wait_for(reader, 1)
+    send.assert_awaited_with(Closed())
