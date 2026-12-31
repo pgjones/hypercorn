@@ -4,8 +4,10 @@ from collections.abc import Awaitable, Callable
 
 import h2
 import h2.connection
+import h2.errors
 import h2.events
 import h2.exceptions
+import h2.settings
 import priority
 
 from .events import (
@@ -78,6 +80,18 @@ class StreamBuffer:
         return data
 
 
+class _H2LocalSettings(h2.settings.Settings):
+    """Advertise MAX_CONCURRENT_STREAMS without letting h2 send GOAWAY."""
+
+    @property
+    def max_concurrent_streams(self) -> int:
+        return 2**32 + 1
+
+    @max_concurrent_streams.setter
+    def max_concurrent_streams(self, value: int) -> None:
+        self[h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS] = value
+
+
 class H2Protocol:
     def __init__(
         self,
@@ -103,7 +117,7 @@ class H2Protocol:
             config=h2.config.H2Configuration(client_side=False, header_encoding=None)
         )
         self.connection.DEFAULT_MAX_INBOUND_FRAME_SIZE = config.h2_max_inbound_frame_size
-        self.connection.local_settings = h2.settings.Settings(
+        self.connection.local_settings = _H2LocalSettings(
             client=False,
             initial_values={
                 h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS: config.h2_max_concurrent_streams,
@@ -249,6 +263,13 @@ class H2Protocol:
                     self.connection.update_settings(
                         {h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS: 0}
                     )
+                elif self._active_inbound_streams() >= self.config.h2_max_concurrent_streams:
+                    try:
+                        self.connection.reset_stream(
+                            event.stream_id, error_code=h2.errors.ErrorCodes.REFUSED_STREAM
+                        )
+                    except h2.exceptions.StreamClosedError:
+                        pass
                 else:
                     await self._create_stream(event)
                     await self.send(Updated(idle=False))
@@ -401,6 +422,9 @@ class H2Protocol:
             await self._create_stream(event)
             await self.streams[event.stream_id].handle(EndBody(stream_id=event.stream_id))
             self.keep_alive_requests += 1
+
+    def _active_inbound_streams(self) -> int:
+        return sum(1 for stream_id in self.streams if stream_id % 2 == 1)
 
     async def _close_stream_buffer(self, stream_id: int) -> None:
         buffer = self.stream_buffers.pop(stream_id, None)
