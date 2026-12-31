@@ -32,6 +32,13 @@ has finished and the connection can be closed. However if the
 application errors the stream may only be able to send a StreamClosed
 event.
 
+An application can finish an HTTP response or close a WebSocket
+before reading all of its input. Waiting for space to queue the
+disconnect event would block the application inside its final send.
+Instead, Hypercorn closes the input queue and lets the application
+read any queued messages before returning the disconnect event.
+For WebSockets this includes the close code and reason.
+
 The protocol only sends a Closed event to the server if the connection
 must be closed, e.g. HTTP/1 without keep alive or an error.
 
