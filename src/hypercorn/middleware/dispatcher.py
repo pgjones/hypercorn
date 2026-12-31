@@ -25,14 +25,23 @@ class _DispatcherMiddleware:
                     local_scope = scope.copy()
                     local_scope["root_path"] += path
                     return await app(local_scope, receive, send)
+            if scope["type"] == "websocket" and "websocket.http.response" not in scope.get(
+                "extensions", {}
+            ):
+                await send({"type": "websocket.close"})
+                return
+
+            response_type = (
+                "websocket.http.response" if scope["type"] == "websocket" else "http.response"
+            )
             await send(
                 {
-                    "type": "http.response.start",
+                    "type": f"{response_type}.start",
                     "status": 404,
                     "headers": [(b"content-length", b"0")],
                 }
             )
-            await send({"type": "http.response.body"})
+            await send({"type": f"{response_type}.body"})
 
     async def _handle_lifespan(self, scope: Scope, receive: Callable, send: Callable) -> None:
         pass
