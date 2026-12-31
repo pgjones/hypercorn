@@ -17,6 +17,7 @@ from hypercorn.protocol.events import Body, Data, EndBody, EndData, Request, Res
 from hypercorn.protocol.h11 import H2CProtocolRequiredError, H2ProtocolAssumedError, H11Protocol
 from hypercorn.protocol.http_stream import HTTPStream
 from hypercorn.typing import ConnectionState, Event as IOEvent
+from tests.helpers import mock_task_group
 
 BASIC_HEADERS = [("Host", "hypercorn"), ("Connection", "close")]
 
@@ -34,7 +35,7 @@ async def _protocol(monkeypatch: MonkeyPatch) -> H11Protocol:
         AsyncMock(),
         Config(),
         context,
-        AsyncMock(),
+        mock_task_group(),
         ConnectionState({}),
         False,
         None,
@@ -316,7 +317,7 @@ async def test_protocol_handle_max_incomplete(monkeypatch: MonkeyPatch) -> None:
         AsyncMock(),
         config,
         context,
-        AsyncMock(),
+        mock_task_group(),
         ConnectionState({}),
         False,
         None,

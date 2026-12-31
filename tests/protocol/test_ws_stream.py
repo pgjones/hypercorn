@@ -9,6 +9,7 @@ import pytest_asyncio
 from wsproto import Connection as WSConnection, ConnectionType
 from wsproto.events import BytesMessage, CloseConnection, TextMessage
 
+from hypercorn.app_wrappers import ASGIWrapper
 from hypercorn.asyncio.task_group import TaskGroup
 from hypercorn.asyncio.worker_context import WorkerContext
 from hypercorn.config import Config
@@ -22,7 +23,10 @@ from hypercorn.protocol.ws_stream import (
     WSStream,
 )
 from hypercorn.typing import (
+    ASGIReceiveCallable,
+    ASGISendCallable,
     ConnectionState,
+    Scope,
     WebsocketAcceptEvent,
     WebsocketCloseEvent,
     WebsocketResponseBodyEvent,
@@ -632,3 +636,81 @@ async def test_closed_app_send_raises(stream: WSStream) -> None:
     stream.closed = True
     with pytest.raises(ClientDisconnectedError):
         await stream.app_send(cast(WebsocketAcceptEvent, {"type": "websocket.accept"}))
+
+
+@pytest.mark.asyncio
+async def test_send_http_response_synchronous_app_with_eager_tasks() -> None:
+    event_loop = asyncio.get_running_loop()
+    task_factory = event_loop.get_task_factory()
+    event_loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+
+        async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+            await send(
+                cast(
+                    WebsocketResponseStartEvent,
+                    {
+                        "type": "websocket.http.response.start",
+                        "status": 403,
+                        "headers": [(b"content-length", b"2")],
+                    },
+                )
+            )
+            await send(
+                cast(
+                    WebsocketResponseBodyEvent,
+                    {
+                        "type": "websocket.http.response.body",
+                        "body": b"no",
+                        "more_body": False,
+                    },
+                )
+            )
+
+        config = Config()
+        mock_log = AsyncMock(spec=Logger)
+        config._log = mock_log
+        send = AsyncMock()
+        async with TaskGroup(event_loop) as task_group:
+            stream = WSStream(
+                ASGIWrapper(app),
+                config,
+                WorkerContext(None),
+                task_group,
+                False,
+                None,
+                None,
+                send,
+                1,
+            )
+            await stream.handle(
+                Request(
+                    stream_id=1,
+                    http_version="1.1",
+                    headers=[
+                        (b"connection", b"upgrade, keep-alive"),
+                        (b"sec-websocket-version", b"13"),
+                        (b"upgrade", b"websocket"),
+                        (b"sec-websocket-key", b"UnQ3lpJAH6j2PslA993iKQ=="),
+                    ],
+                    raw_path=b"/",
+                    method="GET",
+                    state=ConnectionState({}),
+                )
+            )
+        mock_log.exception.assert_not_awaited()
+        send.assert_has_calls(
+            [
+                call(
+                    Response(
+                        stream_id=1,
+                        headers=[(b"content-length", b"2")],
+                        status_code=403,
+                    )
+                ),
+                call(Body(stream_id=1, data=b"no")),
+                call(EndBody(stream_id=1)),
+            ]
+        )
+    finally:
+        event_loop.set_task_factory(task_factory)

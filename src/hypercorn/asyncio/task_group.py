@@ -7,7 +7,15 @@ from types import TracebackType
 from typing import Any
 
 from ..config import Config
-from ..typing import AppWrapper, ASGIReceiveCallable, ASGIReceiveEvent, ASGISendEvent, Scope
+from ..typing import (
+    AppPut,
+    AppPutSetter,
+    AppWrapper,
+    ASGIReceiveCallable,
+    ASGIReceiveEvent,
+    ASGISendEvent,
+    Scope,
+)
 from ..utils import ClientDisconnectedError
 
 
@@ -49,13 +57,18 @@ class TaskGroup:
         config: Config,
         scope: Scope,
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
-    ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
+        *,
+        app_put_setter: AppPutSetter | None = None,
+    ) -> AppPut:
         app_queue: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue(config.max_app_queue_size)
 
         def _call_soon(func: Callable, *args: Any) -> Any:
             future = asyncio.run_coroutine_threadsafe(func(*args), self._loop)
             return future.result()
 
+        app_put = app_queue.put
+        if app_put_setter is not None:
+            app_put_setter(app_put)
         self.spawn(
             _handle,
             app,
@@ -66,7 +79,7 @@ class TaskGroup:
             partial(self._loop.run_in_executor, None),
             _call_soon,
         )
-        return app_queue.put
+        return app_put
 
     def spawn(self, func: Callable, *args: Any) -> None:
         self._task_group.create_task(func(*args))

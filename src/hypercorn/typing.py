@@ -210,6 +210,8 @@ ASGISendEvent = (
 
 ASGIReceiveCallable = Callable[[], Awaitable[ASGIReceiveEvent]]
 ASGISendCallable = Callable[[ASGISendEvent], Awaitable[None]]
+AppPut = Callable[[ASGIReceiveEvent], Awaitable[None]]
+AppPutSetter = Callable[[AppPut], None]
 
 ASGIFramework = Callable[
     [
@@ -315,7 +317,9 @@ class TaskGroup(Protocol):
         config: Config,
         scope: Scope,
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
-    ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
+        *,
+        app_put_setter: AppPutSetter | None = None,
+    ) -> AppPut:
         pass
 
     def spawn(self, func: Callable, *args: Any) -> None:

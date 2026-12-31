@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any, cast
 from unittest.mock import AsyncMock, call
 
 import pytest
 import pytest_asyncio
 
+from hypercorn.app_wrappers import ASGIWrapper
+from hypercorn.asyncio.task_group import TaskGroup
 from hypercorn.asyncio.worker_context import WorkerContext
 from hypercorn.config import Config
 from hypercorn.logging import Logger
@@ -20,10 +23,14 @@ from hypercorn.protocol.events import (
 )
 from hypercorn.protocol.http_stream import AppState, HTTPStream
 from hypercorn.typing import (
+    ASGIReceiveCallable,
+    ASGIReceiveEvent,
+    ASGISendCallable,
     ConnectionState,
     HTTPResponseBodyEvent,
     HTTPResponseStartEvent,
     HTTPScope,
+    Scope,
 )
 from hypercorn.utils import UnexpectedMessageError
 
@@ -448,3 +455,69 @@ async def test_closure(stream: HTTPStream) -> None:
     # It is important that the disconnect message has only been sent
     # once.
     assert stream.app_put.call_args_list == [call({"type": "http.disconnect"})]
+
+
+@pytest.mark.asyncio
+async def test_send_response_synchronous_app_with_eager_tasks() -> None:
+    event_loop = asyncio.get_running_loop()
+    task_factory = event_loop.get_task_factory()
+    event_loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        received: list[ASGIReceiveEvent] = []
+
+        async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+            await send(
+                cast(
+                    HTTPResponseStartEvent,
+                    {
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [(b"content-length", b"2")],
+                    },
+                )
+            )
+            await send(
+                cast(
+                    HTTPResponseBodyEvent,
+                    {"type": "http.response.body", "body": b"ok", "more_body": False},
+                )
+            )
+            received.append(await receive())
+
+        config = Config()
+        mock_log = AsyncMock(spec=Logger)
+        config._log = mock_log
+        send = AsyncMock()
+        async with TaskGroup(event_loop) as task_group:
+            stream = HTTPStream(
+                ASGIWrapper(app),
+                config,
+                WorkerContext(None),
+                task_group,
+                False,
+                None,
+                None,
+                send,
+                1,
+            )
+            await stream.handle(
+                Request(
+                    stream_id=1,
+                    http_version="1.1",
+                    headers=[],
+                    raw_path=b"/",
+                    method="GET",
+                    state=ConnectionState({}),
+                )
+            )
+        mock_log.exception.assert_not_awaited()
+        assert received == [{"type": "http.disconnect"}]
+        send.assert_has_calls(
+            [
+                call(Response(stream_id=1, headers=[(b"content-length", b"2")], status_code=200)),
+                call(Body(stream_id=1, data=b"ok")),
+                call(EndBody(stream_id=1)),
+            ]
+        )
+    finally:
+        event_loop.set_task_factory(task_factory)

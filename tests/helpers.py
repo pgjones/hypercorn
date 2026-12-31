@@ -4,11 +4,32 @@ from collections.abc import Callable
 from copy import deepcopy
 from json import dumps
 from socket import AF_INET
-from typing import cast
+from typing import Any, cast
+from unittest.mock import AsyncMock
 
 from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, Scope, WWWScope
 
 SANITY_BODY = b"Hello Hypercorn"
+
+
+def mock_task_group() -> AsyncMock:
+    task_group = AsyncMock()
+
+    async def spawn_app(
+        app: Any,
+        config: Any,
+        scope: Any,
+        send: Any,
+        *,
+        app_put_setter: Any = None,
+    ) -> AsyncMock:
+        app_put = AsyncMock()
+        if app_put_setter is not None:
+            app_put_setter(app_put)
+        return app_put
+
+    task_group.spawn_app.side_effect = spawn_app
+    return task_group
 
 
 class MockSocket:
