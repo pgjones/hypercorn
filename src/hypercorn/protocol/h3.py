@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from aioquic.h3.connection import H3Connection
 from aioquic.h3.events import DataReceived, HeadersReceived, StopReceived
+from aioquic.h3.exceptions import InvalidConnectionStateError, InvalidStreamStateError
 from aioquic.quic.connection import QuicConnection
 from aioquic.quic.events import QuicEvent
 
@@ -73,20 +74,31 @@ class H3Protocol:
                     await self.send()
 
     async def stream_send(self, event: StreamEvent) -> None:
+        if not isinstance(event, StreamClosed) and event.stream_id not in self.streams:
+            return
         match event:
             case Body() | Data():
-                self.connection.send_data(event.stream_id, event.data, False)
+                try:
+                    self.connection.send_data(event.stream_id, event.data, False)
+                except (InvalidConnectionStateError, InvalidStreamStateError):
+                    return
                 await self.send()
             case EndBody() | EndData():
-                self.connection.send_data(event.stream_id, b"", True)
+                try:
+                    self.connection.send_data(event.stream_id, b"", True)
+                except (InvalidConnectionStateError, InvalidStreamStateError):
+                    return
                 await self.send()
             case InformationalResponse() | Response():
-                self.connection.send_headers(
-                    event.stream_id,
-                    [(b":status", b"%d" % event.status_code)]
-                    + event.headers
-                    + self.config.response_headers("h3"),
-                )
+                try:
+                    self.connection.send_headers(
+                        event.stream_id,
+                        [(b":status", b"%d" % event.status_code)]
+                        + event.headers
+                        + self.config.response_headers("h3"),
+                    )
+                except (InvalidConnectionStateError, InvalidStreamStateError):
+                    return
                 await self.send()
             case StreamClosed():
                 await self._close_stream(event.stream_id)
@@ -94,10 +106,16 @@ class H3Protocol:
                     stream.idle for stream in self.streams.values()
                 )
                 if idle and self.context.terminated.is_set():
-                    self.connection.send_goaway()
+                    try:
+                        self.connection.send_goaway()
+                    except InvalidConnectionStateError:
+                        pass
                 await self.send()
             case Trailers():
-                self.connection.send_headers(event.stream_id, event.headers)
+                try:
+                    self.connection.send_headers(event.stream_id, event.headers)
+                except (InvalidConnectionStateError, InvalidStreamStateError):
+                    return
                 await self.send()
 
     async def _create_stream(self, request: HeadersReceived) -> None:
