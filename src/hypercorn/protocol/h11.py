@@ -194,7 +194,6 @@ class H11Protocol:
                         pass
                     case h11.EndOfMessage(), HTTPStream() | WSStream():
                         await self.stream.handle(EndBody(stream_id=STREAM_ID))
-                        await self._maybe_recycle()
                     case h11.EndOfMessage(), None:
                         await self._maybe_recycle()
                     case h11.PAUSED(), _:
