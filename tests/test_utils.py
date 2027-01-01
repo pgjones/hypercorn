@@ -96,6 +96,8 @@ def test_filter_pseudo_headers_no_authority() -> None:
         (b'"a,b","c,d"', [b"a,b", b"c,d"]),
         (b'a,"",b', [b"a", b"", b"b"]),
         (b'x="1,2",y', [b"x=1,2", b"y"]),
+        (rb'a="x\",y", b', [b'a=x",y', b"b"]),
+        (rb'"a\\,b",c', [rb"a\,b", b"c"]),
     ],
 )
 def test_split_list_header(text: bytes, expected: list[bytes]) -> None:
