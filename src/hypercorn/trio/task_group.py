@@ -21,9 +21,11 @@ async def _handle(
     sync_spawn: Callable,
     call_soon: Callable,
 ) -> None:
+    cancelled = False
     try:
         await app(scope, receive, send, sync_spawn, call_soon)
     except trio.Cancelled:
+        cancelled = True
         raise
     except ClientDisconnectedError:
         pass
@@ -32,11 +34,16 @@ async def _handle(
         if other_errors is not None:
             await config.log.exception("An error has occurred within the ASGI Framework")
         else:
+            cancelled = True
             raise
     except Exception:
         await config.log.exception("An error has occurred within the ASGI Framework")
     finally:
-        await send(None)
+        try:
+            await send(None)
+        except Exception:
+            if not cancelled:
+                raise
 
 
 class TaskGroup:
