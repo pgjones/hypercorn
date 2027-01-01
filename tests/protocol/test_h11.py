@@ -483,3 +483,98 @@ async def test_protocol_early_response(protocol: H11Protocol) -> None:
         call(RawData(data=b"", address=None)),
         call(Updated(idle=True)),
     ]
+
+
+@pytest.mark.asyncio
+async def test_protocol_early_response_active_stream_pipelined(protocol: H11Protocol) -> None:
+    event_loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
+    protocol.can_read = EventWrapper()
+
+    await protocol.handle(
+        RawData(data=b"POST /busy HTTP/1.1\r\nHost: hypercorn\r\nContent-Length: 2\r\n\r\na")
+    )
+    first_stream = protocol.stream
+    assert first_stream is not None
+    await protocol.stream_send(
+        Response(stream_id=1, status_code=200, headers=[(b"content-length", b"2")])
+    )
+    await protocol.stream_send(Body(stream_id=1, data=b"ok"))
+    await protocol.stream_send(EndBody(stream_id=1))
+
+    task = event_loop.create_task(
+        protocol.handle(RawData(data=b"bGET / HTTP/1.1\r\nHost: hypercorn\r\n\r\n"))
+    )
+    await asyncio.sleep(0)
+    assert not task.done()
+    assert protocol.stream is first_stream
+    assert call(Updated(idle=True)) not in protocol.send.call_args_list  # type: ignore
+
+    await protocol.stream_send(StreamClosed(stream_id=1))
+    await asyncio.sleep(0)
+    assert task.done()
+    await task
+    assert protocol.stream is not None
+    assert protocol.stream is not first_stream
+    assert protocol.stream.handle.call_args_list[-2:] == [  # type: ignore
+        call(
+            Request(
+                stream_id=1,
+                headers=[(b"host", b"hypercorn")],
+                http_version="1.1",
+                method="GET",
+                raw_path=b"/",
+                state=ConnectionState({}),
+            )
+        ),
+        call(EndBody(stream_id=1)),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_protocol_early_response_active_stream_separate_packets(
+    protocol: H11Protocol,
+) -> None:
+    event_loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
+    protocol.can_read = EventWrapper()
+
+    await protocol.handle(
+        RawData(data=b"POST /busy HTTP/1.1\r\nHost: hypercorn\r\nContent-Length: 2\r\n\r\na")
+    )
+    first_stream = protocol.stream
+    assert first_stream is not None
+    await protocol.stream_send(
+        Response(stream_id=1, status_code=200, headers=[(b"content-length", b"2")])
+    )
+    await protocol.stream_send(Body(stream_id=1, data=b"ok"))
+    await protocol.stream_send(EndBody(stream_id=1))
+
+    await protocol.handle(RawData(data=b"b"))
+    assert protocol.stream is first_stream
+    assert call(Updated(idle=True)) not in protocol.send.call_args_list  # type: ignore
+
+    task = event_loop.create_task(
+        protocol.handle(RawData(data=b"GET / HTTP/1.1\r\nHost: hypercorn\r\n\r\n"))
+    )
+    await asyncio.sleep(0)
+    assert not task.done()
+    assert protocol.stream is first_stream
+
+    await protocol.stream_send(StreamClosed(stream_id=1))
+    await asyncio.sleep(0)
+    assert task.done()
+    await task
+    assert protocol.stream is not None
+    assert protocol.stream is not first_stream
+    assert protocol.stream.handle.call_args_list[-2:] == [  # type: ignore
+        call(
+            Request(
+                stream_id=1,
+                headers=[(b"host", b"hypercorn")],
+                http_version="1.1",
+                method="GET",
+                raw_path=b"/",
+                state=ConnectionState({}),
+            )
+        ),
+        call(EndBody(stream_id=1)),
+    ]
