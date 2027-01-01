@@ -18,6 +18,7 @@ class _DispatcherMiddleware:
 
     async def __call__(self, scope: Scope, receive: Callable, send: Callable) -> None:
         if scope["type"] == "lifespan":
+            self.lifespan_failed = False
             await self._handle_lifespan(scope, receive, send)
         else:
             for path, app in self.mounts.items():
@@ -43,13 +44,19 @@ class _DispatcherMiddleware:
         try:
             await app(scope, receive, send)
         except Exception:
-            if self.startup_complete[path]:
+            # An explicit failure raised by send is not a missing lifespan implementation.
+            if self.lifespan_failed or self.startup_complete[path]:
                 raise
             await send({"type": "lifespan.startup.complete"})
             await send({"type": "lifespan.shutdown.complete"})
 
     async def send(self, path: str, send: Callable, message: dict) -> None:
-        if message["type"] == "lifespan.startup.complete":
+        if self.lifespan_failed:
+            return
+        if message["type"] in {"lifespan.startup.failed", "lifespan.shutdown.failed"}:
+            self.lifespan_failed = True
+            await send(message)
+        elif message["type"] == "lifespan.startup.complete":
             self.startup_complete[path] = True
             if all(self.startup_complete.values()):
                 await send({"type": "lifespan.startup.complete"})
