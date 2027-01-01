@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from http import HTTPStatus
 from logging.config import dictConfig, fileConfig
 from typing import Any, IO, TYPE_CHECKING
+from urllib.parse import unquote
 
 if TYPE_CHECKING:
     from .config import Config
@@ -154,7 +155,12 @@ class AccessLogAtoms(dict):
         else:
             method = "GET"
         query_string = request["query_string"].decode()
-        path_with_qs = request["path"] + ("?" + query_string if query_string else "")
+        # Use the raw path, as the application may have rewritten ``path``
+        # to be relative to ``root_path`` (e.g. a mounted sub-application),
+        # whereas the access log should show the full request path.
+        raw_path = request.get("raw_path")
+        path = unquote(raw_path.decode("latin-1")) if raw_path else request["path"]
+        path_with_qs = path + ("?" + query_string if query_string else "")
 
         status_code = "-"
         status_phrase = "-"
@@ -171,13 +177,13 @@ class AccessLogAtoms(dict):
                 "h": remote_addr,
                 "l": "-",
                 "t": time.strftime("[%d/%b/%Y:%H:%M:%S %z]"),
-                "r": f"{method} {request['path']} {protocol}",
+                "r": f"{method} {path} {protocol}",
                 "R": f"{method} {path_with_qs} {protocol}",
                 "s": status_code,
                 "st": status_phrase,
                 "S": request["scheme"],
                 "m": method,
-                "U": request["path"],
+                "U": path,
                 "Uq": path_with_qs,
                 "q": query_string,
                 "H": protocol,
