@@ -240,9 +240,15 @@ def split_list_header(header: bytes) -> list[bytes]:
     parts = []
     current = bytearray()
     in_quotes = False
+    escaped = False
 
     for char in header:
-        if char == ord('"'):
+        if escaped:
+            current.append(char)
+            escaped = False
+        elif in_quotes and char == ord("\\"):
+            escaped = True
+        elif char == ord('"'):
             in_quotes = not in_quotes
         elif char == ord(",") and not in_quotes:
             parts.append(current)
