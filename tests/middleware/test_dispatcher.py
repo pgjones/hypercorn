@@ -7,10 +7,48 @@ import pytest
 
 from hypercorn.middleware.dispatcher import AsyncioDispatcherMiddleware, TrioDispatcherMiddleware
 from hypercorn.typing import HTTPScope, Scope
+from hypercorn.utils import LifespanFailureError
 
 
 async def no_lifespan_framework(scope: Scope, receive: Callable, send: Callable) -> None:
     raise Exception()
+
+
+@pytest.mark.parametrize("phase", ["startup", "shutdown"])
+@pytest.mark.parametrize(
+    "dispatcher",
+    [
+        pytest.param(AsyncioDispatcherMiddleware, marks=pytest.mark.asyncio),
+        pytest.param(TrioDispatcherMiddleware, marks=pytest.mark.trio),
+    ],
+)
+async def test_dispatcher_forwards_lifespan_failure(dispatcher: type, phase: str) -> None:
+    failure = {"type": f"lifespan.{phase}.failed", "message": "database unavailable"}
+    messages = iter([{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}])
+    sent = []
+
+    async def mounted(scope: Scope, receive: Callable, send: Callable) -> None:
+        await receive()
+        if phase == "shutdown":
+            await send({"type": "lifespan.startup.complete"})
+            await receive()
+        await send(failure)
+
+    async def receive() -> dict:
+        return next(messages)
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+        if message["type"].endswith(".failed"):
+            raise LifespanFailureError(phase, message["message"])
+
+    app = dispatcher({"/api": mounted})
+    with pytest.raises(ExceptionGroup) as exc:
+        await app({"type": "lifespan", "asgi": {"version": "3.0"}, "state": {}}, receive, send)
+    assert exc.value.subgroup(LifespanFailureError) is not None
+    assert sent == ([{"type": "lifespan.startup.complete"}] if phase == "shutdown" else []) + [
+        failure
+    ]
 
 
 @pytest.mark.asyncio
